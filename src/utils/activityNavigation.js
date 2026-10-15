@@ -13,3 +13,11 @@ export function activityHref(path, { teacherMode = false, returnTo } = {}) {
   if (returnTo) url.searchParams.set("returnTo", returnTo);
   return `${url.pathname}${url.search}${url.hash}`;
 }
+
+export function shareHref(path) {
+  const url = new URL(path, "https://navigation.local");
+  url.searchParams.delete("mode");
+  url.searchParams.delete("returnTo");
+  url.searchParams.set("share", "1");
+  return `${url.pathname}${url.search}${url.hash}`;
+}

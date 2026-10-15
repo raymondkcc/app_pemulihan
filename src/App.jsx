@@ -99,6 +99,7 @@ function RouteView() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   const params = new URLSearchParams(window.location.search);
   const teacherMode = params.get("mode") === "teacher";
+  const shareMode = params.get("share") === "1";
   const activityPaths = ["/murid/bahasa-melayu", "/murid/matematik", "/murid/matematik/aktiviti", "/kvk", "/kv-sound-pond", "/addition-regroup", "/minus-regroup", "/zombie-defense", "/multiplication-zombie", "/mosquito-splat"];
   if (teacherMode && activityPaths.includes(path) && !getActiveAdult()) {
     window.location.replace("/cikgu");
@@ -131,6 +132,7 @@ function RouteView() {
   }
 
   if (path === "/murid/bahasa-melayu") {
+    if (shareMode) return <BahasaMelayuHub initialCategory={params.get("category")} initialActivity={params.get("activity")} teachingMode teacherReturnTo="/" notice="" />;
     const student = studentPath(path, teacherMode);
     if (!student || student.$$typeof) return student;
     if (student.track === "math") {
@@ -171,6 +173,7 @@ function RouteView() {
     return <KvSoundPondGame onComplete={access.onComplete} backHref={backHref} />;
   }
   if (path === "/addition-regroup") {
+    if (shareMode) return <AdditionRegroupGame backHref="/" teachingMode />;
     const student = studentPath(path, teacherMode);
     if (!student || student.$$typeof) return student;
     const missionId = new URLSearchParams(window.location.search).get("mission");
@@ -179,6 +182,7 @@ function RouteView() {
     return <AdditionRegroupGame onComplete={access.onComplete} backHref={missionId && !teacherMode ? "/murid/ruang" : mathBackPath} teachingMode={teacherMode} teacherReturnTo={params.get("returnTo")} />;
   }
   if (path === "/minus-regroup") {
+    if (shareMode) return <MinusRegroupGame backHref="/" teachingMode />;
     const student = studentPath(path, teacherMode);
     if (!student || student.$$typeof) return student;
     if (student.isGuest) return <GuestDemoGate />;
@@ -188,6 +192,7 @@ function RouteView() {
     const params = new URLSearchParams(window.location.search);
     const mode = params.get("mode") === "teacher" ? "teacher" : "student";
     const initialOperation = params.get("op") || "darab";
+    if (shareMode) return <MultiplicationZombieGame initialMode="teacher" initialOperation={initialOperation} assessmentMode={params.get("assessment") === "1"} backHref="/" />;
     if (mode === "teacher") return <MultiplicationZombieGame initialMode="teacher" initialOperation={initialOperation} assessmentMode={params.get("assessment") === "1"} backHref={mathBackPath} />;
     const student = studentPath(path);
     if (!student || student.$$typeof) return student;
@@ -201,6 +206,7 @@ function RouteView() {
     const params = new URLSearchParams(window.location.search);
     const initialOp = params.get("op");
     const mode = params.get("mode") === "teacher" ? "teacher" : "student";
+    if (shareMode) return <MosquitoSplatGame initialMode="teacher" initialOp={initialOp} backHref="/" />;
     if (mode === "teacher") return <MosquitoSplatGame initialMode="teacher" initialOp={initialOp} backHref={mathBackPath} />;
     // Old links keep the Darab-to-Zombie compatibility alias; the explicit
     // chooser must be able to launch the real multiplication mosquito game.

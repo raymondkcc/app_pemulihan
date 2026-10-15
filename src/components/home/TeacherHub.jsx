@@ -1,9 +1,9 @@
-import { ArrowLeft, ArrowRight, BookOpen, Bug, Calculator, ChevronLeft, Gamepad2, GraduationCap, LockKeyhole, Play, Presentation, Shield, Target, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Bug, Calculator, Check, ChevronLeft, Gamepad2, GraduationCap, LockKeyhole, Play, Presentation, Share2, Shield, Target, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import LoadingScreen from "../kembara/LoadingScreen.jsx";
 import AdventureLogo from "./AdventureLogo.jsx";
 import { getActiveAdult, whenAuthReady } from "../../utils/kembaraStore.js";
-import { activityHref } from "../../utils/activityNavigation.js";
+import { activityHref, shareHref } from "../../utils/activityNavigation.js";
 
 const SUBJECTS = {
   bm: {
@@ -23,10 +23,11 @@ const SUBJECTS = {
     english: "Mathematics",
     Icon: Calculator,
     items: [
-      { id: "math-tambah", title: "Tambah", text: "Zombie Defense untuk tambah", teacherText: "Pilih Belajar atau Bermain", operation: "tambah", symbol: "+", learningHref: "/addition-regroup", href: "/zombie-defense?op=tambah&mode=teacher" },
-      { id: "math-tolak", title: "Tolak", text: "Zombie Defense untuk tolak", teacherText: "Pilih Belajar atau Bermain", operation: "tolak", symbol: "−", learningHref: "/minus-regroup", href: "/zombie-defense?op=tolak&mode=teacher" },
+      { id: "math-tambah", title: "Tambah", text: "Zombie Defense untuk tambah", teacherText: "Pilih Belajar atau Bermain", operation: "tambah", symbol: "+", learningHref: "/addition-regroup", shareHref: "/addition-regroup", href: "/zombie-defense?op=tambah&mode=teacher" },
+      { id: "math-tolak", title: "Tolak", text: "Zombie Defense untuk tolak", teacherText: "Pilih Belajar atau Bermain", operation: "tolak", symbol: "−", learningHref: "/minus-regroup", shareHref: "/minus-regroup", href: "/zombie-defense?op=tolak&mode=teacher" },
       { id: "math-darab", title: "Darab", text: "Zombie Defense untuk darab", teacherText: "Pilih Belajar atau Bermain", operation: "darab", symbol: "×", href: "/zombie-defense?op=darab&mode=teacher" },
-      { id: "math-bahagi", title: "Bahagi", text: "Zombie Defense untuk bahagi", teacherText: "Pilih Belajar atau Bermain", operation: "bahagi", symbol: "÷", href: "/zombie-defense?op=bahagi&mode=teacher" }
+      { id: "math-bahagi", title: "Bahagi", text: "Zombie Defense untuk bahagi", teacherText: "Pilih Belajar atau Bermain", operation: "bahagi", symbol: "÷", href: "/zombie-defense?op=bahagi&mode=teacher" },
+      { id: "math-mosquito", title: "Hempaplah Nyamuk", text: "Permainan kira pantas", href: "/mosquito-splat?game=mosquito&mode=teacher", shareHref: "/mosquito-splat?game=mosquito" }
     ]
   }
 };
@@ -75,18 +76,36 @@ function SubjectTabs({ subject, onChange }) {
 
 function ActivityList({ data, heading = "Aktiviti / Activities", onActivitySelect }) {
   const Icon = data.Icon;
+  const [copiedId, setCopiedId] = useState(null);
+  async function copyShareLink(item) {
+    if (!item.href) return;
+    const link = `${window.location.origin}${shareHref(item.shareHref || item.href)}`;
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      const input = document.createElement("input");
+      input.value = link;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      input.remove();
+    }
+    setCopiedId(item.id);
+    window.setTimeout(() => setCopiedId((current) => current === item.id ? null : current), 1800);
+  }
   return (
     <section className="teacher-activity-panel">
       <div className="section-heading-row"><div><span className="section-kicker">{heading}</span><h2><Icon size={22} /> {data.title}</h2></div></div>
       <div className="teacher-activity-list">{data.items.map((item, index) => {
         const href = item.href ? activityHref(item.href, { teacherMode: true, returnTo: window.location.pathname }) : null;
-        const action = item.href && onActivitySelect && item.operation
+        const shareAction = item.href ? <button type="button" className="teacher-share-button" onClick={() => copyShareLink(item)} aria-label={`Salin pautan ${item.title}`} title="Salin pautan untuk dikongsi"><>{copiedId === item.id ? <Check size={15} /> : <Share2 size={15} />}</> <span>{copiedId === item.id ? "Disalin" : "Kongsi"}</span></button> : null;
+        const openAction = item.href && onActivitySelect && item.operation
           ? <button type="button" onClick={() => onActivitySelect(item)} aria-label={`Pilih cara untuk ${item.title}`}><Play size={16} fill="currentColor" /> Buka / Open <ArrowRight size={15} /></button>
           : item.href
             ? <a href={href} aria-label={`Buka ${item.title}`}><Play size={16} fill="currentColor" /> Buka / Open <ArrowRight size={15} /></a>
             : <span className="teacher-coming"><LockKeyhole size={15} /> Akan datang / Coming soon</span>;
         const description = onActivitySelect && item.teacherText ? item.teacherText : item.text;
-        return <div className={`teacher-activity ${!item.href ? "is-locked" : ""}`} key={item.id}><span className="teacher-number">{String(index + 1).padStart(2, "0")}</span><span className="teacher-activity-copy"><strong>{item.title}</strong><span>{description}</span></span>{action}</div>;
+        return <div className={`teacher-activity ${!item.href ? "is-locked" : ""}`} key={item.id}><span className="teacher-number">{String(index + 1).padStart(2, "0")}</span><span className="teacher-activity-copy"><strong>{item.title}</strong><span>{description}</span></span><span className="teacher-activity-actions">{shareAction}{openAction}</span></div>;
       })}</div>
     </section>
   );
