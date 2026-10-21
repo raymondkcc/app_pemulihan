@@ -9,6 +9,7 @@ import {
   Minus,
   Music,
   RotateCcw,
+  SkipForward,
   Trash2,
   Undo2,
   Volume2,
@@ -18,13 +19,13 @@ import {
 const DEFAULT_PROBLEM = { n1: 603, n2: 536 };
 let blockSequence = 0;
 
-function makeBlock(type, row, col) {
+function makeBlock(type, row, col, extra = {}) {
   blockSequence += 1;
-  return { id: `${Date.now()}-${blockSequence}`, type, row, col };
+  return { id: `${Date.now()}-${blockSequence}`, type, row, col, ...extra };
 }
 
-function BlockOne() {
-  return <span className="mrg-block mrg-block-one" aria-hidden="true" />;
+function BlockOne({ label }) {
+  return <span className="mrg-block mrg-block-one" aria-hidden="true">{label && <span className="mrg-block-one-label">{label}</span>}</span>;
 }
 
 function BlockTen() {
@@ -35,10 +36,10 @@ function BlockHundred() {
   return <span className="mrg-block mrg-block-hundred" aria-hidden="true">{Array.from({ length: 100 }, (_, index) => <i key={index} />)}</span>;
 }
 
-function BlockVisual({ type }) {
+function BlockVisual({ type, label }) {
   if (type === "H") return <BlockHundred />;
   if (type === "T") return <BlockTen />;
-  return <BlockOne />;
+  return <BlockOne label={label} />;
 }
 
 function blockName(type) {
@@ -51,6 +52,46 @@ function getDigits(value) {
     T: Math.floor(value / 10) % 10,
     O: value % 10
   };
+}
+
+function relabelOnesBlocks(entries) {
+  const groupKeys = new Set();
+  const groupCounts = new Map();
+
+  entries.forEach((entry) => {
+    if (entry.type !== "O" || (entry.row !== "build" && entry.row !== "borrow") || entry.col !== "O") return;
+    const key = entry.onesMerged ? "merged" : `${entry.row}:${entry.col}`;
+    groupKeys.add(key);
+  });
+
+  groupKeys.forEach((key) => groupCounts.set(key, 0));
+
+  const mergedBorrowedCount = entries.filter((entry) => (
+    entry.type === "O"
+    && entry.row !== "trash"
+    && entry.col === "O"
+    && entry.onesMerged
+    && (entry.onesGroup || "borrowed") === "borrowed"
+  )).length;
+  let mergedBorrowedIndex = 0;
+  let mergedOriginalIndex = 0;
+
+  return entries.map((entry) => {
+    if (entry.type !== "O" || (entry.row !== "build" && entry.row !== "borrow") || entry.col !== "O") return entry;
+    if (entry.onesMerged) {
+      const group = entry.onesGroup || "borrowed";
+      if (group === "borrowed") {
+        mergedBorrowedIndex += 1;
+        return { ...entry, value: mergedBorrowedIndex };
+      }
+      mergedOriginalIndex += 1;
+      return { ...entry, value: mergedBorrowedCount + mergedOriginalIndex };
+    }
+    const key = `${entry.row}:${entry.col}`;
+    const nextCount = (groupCounts.get(key) || 0) + 1;
+    groupCounts.set(key, nextCount);
+    return { ...entry, value: nextCount };
+  });
 }
 
 function needsRegrouping(n1, n2, level) {
@@ -74,8 +115,18 @@ function generateProblem(level, groupingMode, previousTop = null) {
     return { n1, n2 };
   }
 
-  if (level === "100") return groupingMode === "no-grouping" ? { n1: 86, n2: 32 } : { n1: 73, n2: 28 };
-  return groupingMode === "no-grouping" ? { n1: 845, n2: 312 } : { n1: 603, n2: 536 };
+  const fallbackProblems = level === "100"
+    ? groupingMode === "no-grouping"
+      ? [{ n1: 86, n2: 32 }, { n1: 74, n2: 21 }]
+      : groupingMode === "grouping"
+        ? [{ n1: 73, n2: 28 }, { n1: 61, n2: 27 }]
+        : [{ n1: 86, n2: 32 }, { n1: 73, n2: 28 }]
+    : groupingMode === "no-grouping"
+      ? [{ n1: 845, n2: 312 }, { n1: 754, n2: 321 }]
+      : groupingMode === "grouping"
+        ? [{ n1: 603, n2: 536 }, { n1: 714, n2: 528 }]
+        : [{ n1: 845, n2: 312 }, { n1: 603, n2: 536 }];
+  return fallbackProblems.find((candidate) => candidate.n1 !== previousTop) || fallbackProblems[0];
 }
 
 function expectedAnswers(problem) {
@@ -139,12 +190,40 @@ function BlockCard({ type, onClick, onDragStart, label }) {
   );
 }
 
-function MathPanel({ phase, level, topBoxes, displayH1, displayT1, displayO1, displayH2, displayT2, displayO2, inputs, focusedCell, onFocus, onSubmit, onKeypadPress }) {
+function MathPanel({ phase, level, topBoxes, pendingBorrowCols, crossedDigits, crossedValues, displayH1, displayT1, displayO1, displayH2, displayT2, displayO2, inputs, focusedCell, onFocus, onSubmit, onKeypadPress, onApplyBorrow, onReverse, canReverse }) {
   const answerCells = [
     { id: "a_H", value: inputs.a_H, label: "Hundreds answer", tone: "hundreds", disabled: level === "100" },
     { id: "a_T", value: inputs.a_T, label: "Tens answer", tone: "tens", disabled: false },
     { id: "a_O", value: inputs.a_O, label: "Ones answer", tone: "ones", disabled: false }
   ];
+
+  function renderTopBox(col, toneName) {
+    const isPending = pendingBorrowCols[col];
+    if (isPending) {
+      return (
+        <button
+          className={`mrg-top-box mrg-tone-${toneName} is-borrow-action`}
+          type="button"
+          onClick={() => onApplyBorrow(col)}
+          title="Add 10 to this place"
+          aria-label={`Add 10 to ${blockName(col)}`}
+        >
+          10
+        </button>
+      );
+    }
+    return <span className={`mrg-top-box mrg-tone-${toneName}`}>{topBoxes[col]}</span>;
+  }
+
+  function renderDigit(value, col, className) {
+    return (
+      <strong className={`mrg-math-digit ${className} ${crossedDigits[col] ? "is-crossed" : ""}`}>
+        {crossedDigits[col]
+          ? <span className="mrg-crossed-digit">{crossedValues[col]}</span>
+          : value}
+      </strong>
+    );
+  }
 
   return (
     <aside className={`mrg-math-panel ${phase === "build" ? "is-locked" : ""}`}>
@@ -153,14 +232,14 @@ function MathPanel({ phase, level, topBoxes, displayH1, displayT1, displayO1, di
         <div className="mrg-equation-card">
           <div className="mrg-panel-equation-grid" aria-label="Place value equation">
             <span />
-            <span className="mrg-top-box mrg-tone-h">{topBoxes.H}</span>
-            <span className="mrg-top-box mrg-tone-t">{topBoxes.T}</span>
-            <span className="mrg-top-box mrg-tone-o">{topBoxes.O}</span>
+            {renderTopBox("H", "h")}
+            {renderTopBox("T", "t")}
+            {renderTopBox("O", "o")}
 
             <span />
-            <strong className="mrg-math-digit mrg-tone-h-text">{displayH1}</strong>
-            <strong className="mrg-math-digit mrg-tone-t-text">{displayT1}</strong>
-            <strong className="mrg-math-digit mrg-tone-o-text">{displayO1}</strong>
+            {renderDigit(displayH1, "H", "mrg-tone-h-text")}
+            {renderDigit(displayT1, "T", "mrg-tone-t-text")}
+            {renderDigit(displayO1, "O", "mrg-tone-o-text")}
 
             <span className="mrg-minus-symbol"><Minus size={25} strokeWidth={4} /></span>
             <strong className="mrg-math-digit mrg-tone-h-text">{displayH2}</strong>
@@ -190,6 +269,9 @@ function MathPanel({ phase, level, topBoxes, displayH1, displayT1, displayO1, di
           <button className="mrg-submit-button" type="button" onClick={onSubmit} disabled={phase !== "solve"}>
             Submit <Check size={19} strokeWidth={3} />
           </button>
+          <button className="mrg-reverse-button" type="button" onClick={onReverse} disabled={!canReverse}>
+            <RotateCcw size={17} /> Reverse borrowing
+          </button>
         </div>
 
         {focusedCell && phase === "solve" && (
@@ -213,13 +295,15 @@ function MathPanel({ phase, level, topBoxes, displayH1, displayT1, displayO1, di
   );
 }
 
-function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, teacherReturnTo }) {
+function MinusRegroupGame({ onComplete, backHref = "/murid/ruang", teachingMode = false, teacherReturnTo }) {
   const [level, setLevel] = useState("1000");
   const [groupingMode, setGroupingMode] = useState("mixed");
   const [problem, setProblem] = useState(DEFAULT_PROBLEM);
   const [phase, setPhase] = useState("build");
   const [blocks, setBlocks] = useState([]);
   const [regroupValues, setRegroupValues] = useState({ H: 0, T: 0 });
+  const [pendingBorrow, setPendingBorrow] = useState({ T: 0, O: 0 });
+  const [borrowHistory, setBorrowHistory] = useState([]);
   const [history, setHistory] = useState([]);
   const [showBuildClue, setShowBuildClue] = useState(false);
   const [showSolveClue, setShowSolveClue] = useState(false);
@@ -228,12 +312,24 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
   const [inputs, setInputs] = useState({ a_H: "", a_T: "", a_O: "" });
   const [focusedCell, setFocusedCell] = useState(null);
   const [musicMode, setMusicMode] = useState("off");
+  const [boardMotion, setBoardMotion] = useState("");
   const audioContextRef = useRef(null);
   const errorTimerRef = useRef(null);
+  const motionTimerRef = useRef(null);
+  const completionNotifiedRef = useRef(false);
 
   const expected = useMemo(() => expectedAnswers(problem), [problem]);
 
-  useEffect(() => () => window.clearTimeout(errorTimerRef.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(errorTimerRef.current);
+    window.clearTimeout(motionTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "success" || completionNotifiedRef.current) return;
+    completionNotifiedRef.current = true;
+    onComplete?.();
+  }, [onComplete, phase]);
 
   useEffect(() => {
     if (musicMode === "off") return undefined;
@@ -274,22 +370,33 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
     setMusicMode((current) => current === "off" ? "peaceful" : current === "peaceful" ? "exciting" : "off");
   }
 
+  function triggerBoardMotion(type) {
+    setBoardMotion(type);
+    window.clearTimeout(motionTimerRef.current);
+    motionTimerRef.current = window.setTimeout(() => setBoardMotion(""), 900);
+  }
+
   function startProblem(nextLevel = level, nextGroupingMode = groupingMode) {
+    window.clearTimeout(motionTimerRef.current);
     setProblem(generateProblem(nextLevel, nextGroupingMode, problem.n1));
     setPhase("build");
     setBlocks([]);
     setRegroupValues({ H: 0, T: 0 });
+    setPendingBorrow({ T: 0, O: 0 });
+    setBorrowHistory([]);
     setHistory([]);
     setInputs({ a_H: "", a_T: "", a_O: "" });
     setFocusedCell(null);
+    setBoardMotion("");
     setShowBuildClue(false);
     setShowSolveClue(false);
     setShowReminder(false);
     setErrorMsg("");
+    completionNotifiedRef.current = false;
   }
 
-  function saveState() {
-    setHistory((current) => [...current, { blocks: [...blocks], regroupValues: { ...regroupValues } }]);
+  function saveState(kind = "edit") {
+    setHistory((current) => [...current, { kind, blocks: [...blocks], regroupValues: { ...regroupValues }, pendingBorrow: { ...pendingBorrow } }]);
   }
 
   function handleUndo() {
@@ -297,7 +404,22 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
     if (!lastState) return;
     setBlocks(lastState.blocks);
     setRegroupValues(lastState.regroupValues || { H: 0, T: 0 });
+    setPendingBorrow(lastState.pendingBorrow || { T: 0, O: 0 });
     setHistory((current) => current.slice(0, -1));
+    if (lastState.kind === "borrow") setBorrowHistory((current) => current.slice(0, -1));
+  }
+
+  function handleReverse() {
+    const lastBorrow = borrowHistory[borrowHistory.length - 1];
+    if (!lastBorrow) return;
+    setBlocks(lastBorrow.blocks);
+    setRegroupValues(lastBorrow.regroupValues);
+    setPendingBorrow(lastBorrow.pendingBorrow);
+    setBorrowHistory((current) => current.slice(0, -1));
+    setHistory([]);
+    setInputs({ a_H: "", a_T: "", a_O: "" });
+    setFocusedCell(null);
+    playSound("drop");
   }
 
   function triggerError(message = "Solve right to left. Ones first.") {
@@ -348,7 +470,7 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
         return;
       }
       saveState();
-      setBlocks((current) => current.map((entry) => entry.id === block.id ? { ...entry, row: targetRow, col: targetCol } : entry));
+      setBlocks((current) => relabelOnesBlocks(current.map((entry) => entry.id === block.id ? { ...entry, row: targetRow, col: targetCol } : entry)));
       playSound("drop");
       return;
     }
@@ -359,7 +481,9 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
         return;
       }
       saveState();
-      setBlocks((current) => current.map((entry) => entry.id === block.id ? { ...entry, row: "trash", col: "all" } : entry));
+      setBlocks((current) => relabelOnesBlocks(current.map((entry) => entry.id === block.id
+        ? { ...entry, row: "trash", col: "all", previousRow: entry.row, previousCol: entry.col }
+        : entry)));
       playSound("trash");
       return;
     }
@@ -382,20 +506,61 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
   }
 
   function shatterBlock(block, sourceType, sourceCol, outputType) {
-    saveState();
+    if (pendingBorrow[sourceCol]) {
+      triggerError("Tap the 10 above the number before borrowing again.");
+      return;
+    }
+    if (sourceCol === "T" && regroupValues.H > 0) return;
+    if (sourceCol === "O" && regroupValues.T > 0) return;
+    setBorrowHistory((current) => [...current, { blocks: [...blocks], regroupValues: { ...regroupValues }, pendingBorrow: { ...pendingBorrow } }]);
+    saveState("borrow");
+    // The source place changes as soon as its block is shattered. The new
+    // ten-unit group stays pending until the teacher taps the 10 above it.
     setRegroupValues((current) => ({ ...current, [sourceType]: current[sourceType] + 1 }));
     setBlocks((current) => {
       const rest = current.filter((entry) => entry.id !== block.id);
-      const newBlocks = Array.from({ length: 10 }, () => makeBlock(outputType, "borrow", sourceCol));
-      return [...rest, ...newBlocks];
+      // Keep the original place-value blocks in Build Space. Borrow Space only
+      // contains the ten newly exchanged blocks, so the two groups stay clear.
+      const newBlocks = Array.from({ length: 10 }, (_, index) => makeBlock(outputType, "borrow", sourceCol, outputType === "O"
+        ? { value: index + 1, onesGroup: "borrowed", motion: "shatter" }
+        : { motion: "shatter" }));
+      return relabelOnesBlocks([...rest, ...newBlocks]);
     });
+    setPendingBorrow((current) => ({
+      ...current,
+      // Dragging a newly exchanged ten directly into Ones completes the
+      // pending tens exchange before opening the ones exchange.
+      ...(sourceCol === "O" ? { T: 0, O: 1 } : { [sourceCol]: 1 })
+    }));
+    triggerBoardMotion("shatter");
     playSound("shatter");
+  }
+
+  function applyBorrow(targetCol) {
+    if (phase !== "solve" || !pendingBorrow[targetCol]) return;
+    saveState("apply-borrow");
+    setPendingBorrow((current) => ({ ...current, [targetCol]: 0 }));
+    if (targetCol === "O") {
+      setBlocks((current) => relabelOnesBlocks(current.map((entry) => {
+        if (entry.type !== "O" || entry.col !== "O") return entry;
+        if (entry.row === "borrow") return { ...entry, onesMerged: true, onesGroup: "borrowed", motion: "merge" };
+        if (entry.row === "build") return { ...entry, row: "borrow", col: "O", onesMerged: true, onesGroup: "original", motion: "merge" };
+        return entry;
+      })));
+    }
+    triggerBoardMotion("merge");
+    playSound("drop");
   }
 
   function handleBorrowClick(targetCol) {
     if (phase !== "solve") return;
+    if (pendingBorrow.T || pendingBorrow.O) {
+      triggerError("Tap the 10 above the number first.");
+      return;
+    }
 
     if (targetCol === "T") {
+      if (regroupValues.H > 0) return;
       const hundredBlock = blocks.find((block) => block.type === "H" && block.row !== "trash");
       if (!hundredBlock) return;
       shatterBlock(hundredBlock, "H", "T", "T");
@@ -404,7 +569,7 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
 
     const tenBlock = blocks.find((block) => block.type === "T" && block.row === "borrow")
       || blocks.find((block) => block.type === "T" && block.row === "build");
-    if (tenBlock) {
+    if (tenBlock && regroupValues.T === 0) {
       shatterBlock(tenBlock, "T", "O", "O");
       return;
     }
@@ -419,7 +584,10 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
     if (type !== targetCol) return;
     if (blocks.filter((block) => block.row === "build" && block.col === targetCol).length >= 9) return;
     saveState();
-    setBlocks((current) => [...current, makeBlock(type, "build", targetCol)]);
+    const nextValue = type === "O" ? blocks.filter((block) => block.type === "O" && block.row === "build").length + 1 : undefined;
+    setBlocks((current) => relabelOnesBlocks([...current, makeBlock(type, "build", targetCol, nextValue
+      ? { value: nextValue, onesGroup: "original" }
+      : {})]));
     playSound("drop");
   }
 
@@ -430,7 +598,7 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
   function handleBlockClick(block) {
     if (phase === "build" && block.row === "build") {
       saveState();
-      setBlocks((current) => current.filter((entry) => entry.id !== block.id));
+      setBlocks((current) => relabelOnesBlocks(current.filter((entry) => entry.id !== block.id)));
       playSound("trash");
       return;
     }
@@ -442,11 +610,17 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
         return;
       }
       saveState();
-      setBlocks((current) => current.map((entry) => entry.id === block.id ? { ...entry, row: "trash", col: "all" } : entry));
+      setBlocks((current) => relabelOnesBlocks(current.map((entry) => entry.id === block.id
+        ? { ...entry, row: "trash", col: "all", previousRow: entry.row, previousCol: entry.col }
+        : entry)));
       playSound("trash");
     } else if (block.row === "trash") {
       saveState();
-      setBlocks((current) => current.map((entry) => entry.id === block.id ? { ...entry, row: "build", col: entry.type } : entry));
+      setBlocks((current) => relabelOnesBlocks(current.map((entry) => {
+        if (entry.id !== block.id) return entry;
+        const { previousRow, previousCol, ...rest } = entry;
+        return { ...rest, row: previousRow || "build", col: previousCol || entry.type };
+      })));
       playSound("drop");
     }
   }
@@ -464,6 +638,10 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
   function handleCellFocus(cellId) {
     if (!cellId) {
       setFocusedCell(null);
+      return;
+    }
+    if (pendingBorrow.T || pendingBorrow.O) {
+      triggerError("Tap the 10 above the number before solving.");
       return;
     }
     if (cellId === "a_T" && inputs.a_O !== expected.a_O) {
@@ -491,6 +669,7 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
   function handleSubmit() {
     setFocusedCell(null);
     if (inputs.a_O === expected.a_O && inputs.a_T === expected.a_T && inputs.a_H === expected.a_H) {
+      triggerBoardMotion("success");
       playSound("success");
       setPhase("success");
       return;
@@ -525,8 +704,15 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
 
   const firstDigits = getDigits(problem.n1);
   const secondDigits = getDigits(problem.n2);
-  const displayH1 = phase === "build" ? counts.H || "" : firstDigits.H || "";
-  const displayT1 = phase === "build" ? counts.T || (counts.H > 0 ? "0" : "") : firstDigits.T;
+  const workingDigits = {
+    H: firstDigits.H - regroupValues.H,
+    T: firstDigits.T + (pendingBorrow.T ? 0 : 10 * regroupValues.H) - regroupValues.T,
+    O: firstDigits.O + (pendingBorrow.O ? 0 : 10 * regroupValues.T)
+  };
+  const displayH1 = phase === "build" ? counts.H || "" : workingDigits.H || "";
+  const displayT1 = phase === "build" ? counts.T || (counts.H > 0 ? "0" : "") : workingDigits.T;
+  // Keep the original ones digit in the equation row. The merged value is
+  // shown in the top place-value box after the teacher applies the borrow.
   const displayO1 = phase === "build" ? counts.O : firstDigits.O;
   const displayH2 = phase === "build" ? "" : secondDigits.H || "";
   const displayT2 = phase === "build" ? "" : secondDigits.T;
@@ -541,35 +727,54 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
   if (regroupValues.T > 0) {
     topBoxes.O = firstDigits.O + 10 * regroupValues.T;
   }
+  const pendingBorrowCols = { H: false, T: pendingBorrow.T > 0, O: pendingBorrow.O > 0 };
+  const crossedDigits = { H: regroupValues.H > 0, T: regroupValues.T > 0, O: regroupValues.T > 0 && !pendingBorrow.O };
+  const crossedValues = {
+    H: firstDigits.H,
+    T: firstDigits.T + 10 * regroupValues.H,
+    O: firstDigits.O
+  };
+  const stepIndex = phase === "build" ? 0 : phase === "success" ? 3 : pendingBorrow.T || pendingBorrow.O ? 1 : 2;
+  const stepLabel = phase === "build"
+    ? "Build the number"
+    : phase === "success"
+      ? "Complete"
+      : pendingBorrow.T || pendingBorrow.O
+        ? "Regroup"
+        : "Solve from ones";
 
   function renderBlock(block) {
     return (
       <button
-        className="mrg-mat-block"
+        className={`mrg-mat-block ${block.motion ? `is-${block.motion}` : ""}`}
         type="button"
         key={block.id}
         draggable="true"
         onDragStart={(event) => handleDragStart(event, block, "mat")}
         onClick={(event) => { event.stopPropagation(); handleBlockClick(block); }}
         title={block.row === "trash" ? "Click to undo" : `Click to move ${blockName(block.type)}`}
-        aria-label={`${blockName(block.type)} block`}
+        aria-label={`${blockName(block.type)} block${block.value ? ` ${block.value}` : ""}`}
       >
-        <BlockVisual type={block.type} />
+        <BlockVisual type={block.type} label={block.value} />
       </button>
     );
   }
 
   function renderMatZone(row, col, title, toneName) {
-    const zoneBlocks = blocks.filter((block) => block.row === row && (row === "trash" || block.col === col));
+    const zoneBlocks = blocks
+      .filter((block) => block.row === row && (row === "trash" || block.col === col))
+      .sort((left, right) => row === "borrow" && col === "O" ? (left.value || 0) - (right.value || 0) : 0);
     const isBuildTarget = phase === "build" && row === "build";
     const isTrashTarget = phase === "solve" && row === "trash";
     const hasHundred = blocks.some((block) => block.type === "H" && block.row !== "trash");
     const hasTen = blocks.some((block) => block.type === "T" && (block.row === "borrow" || block.row === "build"));
+    const canBorrowHundred = hasHundred && regroupValues.H === 0 && !pendingBorrow.T;
+    const canBorrowTen = hasTen && regroupValues.T === 0 && !pendingBorrow.O;
     const isShatterTarget = phase === "solve" && row === "borrow" && (
-      col === "T" && hasHundred
-      || col === "O" && hasTen
+      col === "T" && canBorrowHundred
+      || col === "O" && canBorrowTen
     );
-    const needsDoubleBorrow = phase === "solve" && row === "borrow" && col === "O" && !hasTen && hasHundred;
+    const needsDoubleBorrow = phase === "solve" && row === "borrow" && col === "O" && !hasTen && hasHundred && regroupValues.H === 0;
     const isClickableBorrow = isShatterTarget || needsDoubleBorrow;
     return (
       <div
@@ -601,7 +806,7 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
       <header className="mrg-topbar">
         <a className="mrg-home-link" href={backHref} aria-label="Kembali"><ArrowLeft size={17} /> <span>Kembali</span></a>
         <div className="mrg-equation-pill" aria-label={`${problem.n1} minus ${problem.n2}`}>
-          <strong>{problem.n1} - {problem.n2} = </strong><span>{phase === "success" ? problem.n1 - problem.n2 : "?"}</span>
+          <strong>{problem.n1} - {problem.n2} = </strong><span>{phase === "success" ? problem.n1 - problem.n2 : "?"}</span><button className="mrg-equation-skip-button" type="button" onClick={() => startProblem()} title="Skip question" aria-label="Skip question"><SkipForward size={17} strokeWidth={3} /></button>
         </div>
         <div className="mrg-controls">
           <label><span className="sr-only">Number range</span><select value={level} onChange={(event) => { setLevel(event.target.value); startProblem(event.target.value, groupingMode); }}><option value="100">Under 100</option><option value="1000">Under 1000</option></select></label>
@@ -622,8 +827,13 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
           </div>
         </aside>
 
-        <section className="mrg-mat-board" aria-label="Place value work area">
+        <section className={`mrg-mat-board ${boardMotion ? `is-${boardMotion}` : ""}`} aria-label="Place value work area">
           <div className="mrg-place-headings"><span>Hundreds</span><span>Tens</span><span>Ones</span></div>
+          <div className="mrg-step-rail" aria-label={`${stepLabel}, step ${stepIndex + 1} of 4`}>
+            <span className="mrg-step-count">{phase === "success" ? "Ready!" : `Step ${stepIndex + 1} of 4`}</span>
+            <div className="mrg-step-track" aria-hidden="true">{[0, 1, 2, 3].map((step) => <span className={step <= stepIndex ? "is-active" : ""} key={step} />)}</div>
+            <strong>{stepLabel}</strong>
+          </div>
           <div className="mrg-zone-row mrg-borrow-row">
             {renderMatZone("borrow", "H", "Borrow Space", "h")}
             {renderMatZone("borrow", "T", "Shatter Hundreds here", "t")}
@@ -638,12 +848,16 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
             <span className="mrg-trash-title"><Trash2 size={15} /> Trash Area</span>
             <div className="mrg-trash-blocks">{blocks.filter((block) => block.row === "trash").map(renderBlock)}</div>
           </div>
+          {phase === "success" && <div className="mrg-success-sparks" aria-hidden="true"><i /><i /><i /><i /><i /><i /></div>}
         </section>
 
         <MathPanel
           phase={phase}
           level={level}
           topBoxes={topBoxes}
+          pendingBorrowCols={pendingBorrowCols}
+          crossedDigits={crossedDigits}
+          crossedValues={crossedValues}
           displayH1={displayH1}
           displayT1={displayT1}
           displayO1={displayO1}
@@ -655,6 +869,9 @@ function MinusRegroupGame({ backHref = "/murid/ruang", teachingMode = false, tea
           onFocus={handleCellFocus}
           onSubmit={handleSubmit}
           onKeypadPress={handleKeypadPress}
+          onApplyBorrow={applyBorrow}
+          onReverse={handleReverse}
+          canReverse={borrowHistory.length > 0}
         />
       </div>
 
