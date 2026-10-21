@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   CircleHelp,
+  Lightbulb,
   Minus,
   Music,
   RotateCcw,
@@ -309,6 +310,7 @@ function MinusRegroupGame({ onComplete, backHref = "/murid/ruang", teachingMode 
   const [showSolveClue, setShowSolveClue] = useState(false);
   const [showReminder, setShowReminder] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [feedbackKind, setFeedbackKind] = useState("error");
   const [inputs, setInputs] = useState({ a_H: "", a_T: "", a_O: "" });
   const [focusedCell, setFocusedCell] = useState(null);
   const [musicMode, setMusicMode] = useState("off");
@@ -423,11 +425,41 @@ function MinusRegroupGame({ onComplete, backHref = "/murid/ruang", teachingMode 
   }
 
   function triggerError(message = "Solve right to left. Ones first.") {
+    setFeedbackKind("error");
     setErrorMsg(message);
     setFocusedCell(null);
     playSound("error");
     window.clearTimeout(errorTimerRef.current);
     errorTimerRef.current = window.setTimeout(() => setErrorMsg(""), 2500);
+  }
+
+  function triggerBorrowHint(message) {
+    setFeedbackKind("hint");
+    setErrorMsg(message);
+    setFocusedCell(null);
+    playSound("drop");
+    window.clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = window.setTimeout(() => setErrorMsg(""), 3400);
+  }
+
+  function getBorrowCheck(targetCol) {
+    const first = getDigits(problem.n1);
+    const second = getDigits(problem.n2);
+    if (targetCol === "T") {
+      const available = first.T + (regroupValues.H > 0 ? 10 : 0) - regroupValues.T;
+      return { available, needed: second.T, unit: "tens", unitLabel: "tens" };
+    }
+    const available = first.O + (regroupValues.T * 10);
+    return { available, needed: second.O, unit: "ones", unitLabel: "ones" };
+  }
+
+  function explainUnneededBorrow(targetCol) {
+    const check = getBorrowCheck(targetCol);
+    if (check.available >= check.needed) {
+      triggerBorrowHint(`Nice check! ${check.available} ${check.unitLabel} ${check.available === 1 ? "is" : "are"} enough to take away ${check.needed}. Keep this column as it is; no borrowing needed.`);
+      return true;
+    }
+    return false;
   }
 
   function handleDragStart(event, blockOrType, source) {
@@ -510,6 +542,7 @@ function MinusRegroupGame({ onComplete, backHref = "/murid/ruang", teachingMode 
       triggerError("Tap the 10 above the number before borrowing again.");
       return;
     }
+    if (explainUnneededBorrow(sourceCol)) return;
     if (sourceCol === "T" && regroupValues.H > 0) return;
     if (sourceCol === "O" && regroupValues.T > 0) return;
     setBorrowHistory((current) => [...current, { blocks: [...blocks], regroupValues: { ...regroupValues }, pendingBorrow: { ...pendingBorrow } }]);
@@ -558,6 +591,8 @@ function MinusRegroupGame({ onComplete, backHref = "/murid/ruang", teachingMode 
       triggerError("Tap the 10 above the number first.");
       return;
     }
+
+    if (explainUnneededBorrow(targetCol)) return;
 
     if (targetCol === "T") {
       if (regroupValues.H > 0) return;
@@ -774,26 +809,22 @@ function MinusRegroupGame({ onComplete, backHref = "/murid/ruang", teachingMode 
       col === "T" && canBorrowHundred
       || col === "O" && canBorrowTen
     );
-    const needsDoubleBorrow = phase === "solve" && row === "borrow" && col === "O" && !hasTen && hasHundred && regroupValues.H === 0;
-    const isClickableBorrow = isShatterTarget || needsDoubleBorrow;
+    const isBorrowCheckZone = phase === "solve" && row === "borrow" && (col === "T" || col === "O");
+    const isClickableBorrow = isBorrowCheckZone;
     return (
       <div
-        className={`mrg-zone mrg-zone-${row} mrg-zone-${toneName} ${isBuildTarget || isTrashTarget || isShatterTarget ? "is-target" : ""}`}
+        className={`mrg-zone mrg-zone-${row} mrg-zone-${toneName} ${isBuildTarget || isTrashTarget || isShatterTarget ? "is-target" : ""} ${isBorrowCheckZone ? "is-borrow-check" : ""}`}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => handleDrop(event, row, col)}
-        onClick={() => {
-          if (isShatterTarget) handleBorrowClick(col);
-          else if (needsDoubleBorrow) triggerError("Tens is 0. Shatter a Hundred into Tens first.");
-        }}
+        onClick={() => { if (isBorrowCheckZone) handleBorrowClick(col); }}
         onKeyDown={(event) => {
           if (!isClickableBorrow || (event.key !== "Enter" && event.key !== " ")) return;
           event.preventDefault();
-          if (isShatterTarget) handleBorrowClick(col);
-          else triggerError("Tens is 0. Shatter a Hundred into Tens first.");
+          if (isBorrowCheckZone) handleBorrowClick(col);
         }}
         role={isClickableBorrow ? "button" : undefined}
         tabIndex={isClickableBorrow ? 0 : -1}
-        aria-label={isShatterTarget ? `${title}. Click to shatter a block` : needsDoubleBorrow ? "Tens is 0. Shatter a Hundred into Tens first." : undefined}
+        aria-label={isBorrowCheckZone ? `${title}. Check whether borrowing is needed` : undefined}
       >
         <span className="mrg-zone-label">{row === "trash" ? <><Trash2 size={13} /> {title}</> : title}</span>
         <div className="mrg-zone-blocks">{zoneBlocks.map(renderBlock)}</div>
@@ -877,7 +908,16 @@ function MinusRegroupGame({ onComplete, backHref = "/murid/ruang", teachingMode 
 
       <footer className="mrg-footer"><span><Volume2 size={15} /> Bina nombor atas dahulu, kemudian tolak dari unit ke puluh dan ratus.</span><a className="mrg-footer-game" href={activityHref("/mosquito-splat?op=tolak&game=mosquito", { teacherMode: teachingMode, returnTo: teacherReturnTo })}>Permainan Nyamuk</a><a href={teachingMode ? backHref : "/murid/matematik/aktiviti"} aria-label="Kembali ke pilihan matematik"><ArrowRight size={15} /> Matematik</a></footer>
 
-      {errorMsg && <div className="mrg-error-toast" role="alert"><X size={22} /> <span>{errorMsg}</span></div>}
+      {errorMsg && (
+        <div className={`mrg-error-toast ${feedbackKind === "hint" ? "is-gentle" : ""}`} role="alert">
+          <span className="mrg-feedback-icon">{feedbackKind === "hint" ? <Lightbulb size={22} /> : <X size={22} />}</span>
+          <span className="mrg-feedback-copy">
+            <strong>{feedbackKind === "hint" ? "Place-value check" : "Try again"}</strong>
+            <span>{errorMsg}</span>
+          </span>
+          {feedbackKind === "hint" && <span className="mrg-feedback-spark" aria-hidden="true">+</span>}
+        </div>
+      )}
 
       {(showBuildClue || showSolveClue || showReminder) && (
         <div className="mrg-overlay">

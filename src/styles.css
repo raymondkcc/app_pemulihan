@@ -3873,7 +3873,7 @@ html:fullscreen .app-shell { min-height: 100vh; display: grid; align-items: cent
   grid-area: 2 / 1;
   align-self: center;
   padding-inline: 2rem;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   font-family: "Comic Sans MS", "Comic Sans", "Comic Neue", "Chalkboard SE", cursive;
   font-size: 1.35rem;
   line-height: 1.05;
@@ -4049,8 +4049,11 @@ html:fullscreen .app-shell { min-height: 100vh; display: grid; align-items: cent
 /* Syllable coloring for Malay words */
 .word-syllable-text {
   display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 0;
+  overflow-wrap: normal;
   font-family: "Comic Sans MS", "Comic Sans", "Comic Neue", "Chalkboard SE", cursive;
   font-size: 1.35rem;
   line-height: 1.1;
@@ -4058,6 +4061,8 @@ html:fullscreen .app-shell { min-height: 100vh; display: grid; align-items: cent
 
 .syllable-part {
   display: inline;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 /* First syllable - always dark */
@@ -6238,4 +6243,59 @@ body:has(.role-chooser-page) {
 .mrg-mat-board { grid-template-rows: auto 46px minmax(142px, 21%) minmax(260px, 1fr) minmax(125px, 18%); }
 @media (max-width: 540px) {
   .mrg-mat-board { grid-template-rows: auto 50px minmax(142px, 21%) minmax(260px, 1fr) minmax(125px, 18%); }
+}
+
+/* A gentle place-value nudge when a student tries to borrow too early. */
+.mrg-error-toast {
+  animation: mrg-feedback-in .22s ease-out both;
+}
+.mrg-error-toast.is-gentle {
+  border-color: #e9c340;
+  color: #6b5200;
+  background: #fff8d6;
+  box-shadow: 0 12px 32px rgba(142, 107, 0, .2), 0 0 0 5px rgba(255, 218, 55, .18);
+}
+.mrg-feedback-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .62);
+}
+.mrg-feedback-copy {
+  display: grid;
+  gap: .12rem;
+  text-align: left;
+}
+.mrg-feedback-copy strong {
+  font-family: "Baloo 2", "Trebuchet MS", sans-serif;
+  font-size: 1rem;
+  line-height: 1;
+}
+.mrg-feedback-copy span {
+  line-height: 1.35;
+}
+.mrg-feedback-spark {
+  align-self: flex-start;
+  color: #e2a91c;
+  font-size: 1.55rem;
+  line-height: 1;
+  transform: rotate(12deg);
+}
+.mrg-zone.is-borrow-check {
+  cursor: pointer;
+}
+.mrg-zone.is-borrow-check:focus-visible {
+  outline: 3px solid #e2a91c;
+  outline-offset: -5px;
+}
+@keyframes mrg-feedback-in {
+  from { opacity: 0; transform: translate(-50%, -44%) scale(.96); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mrg-error-toast { animation: none; }
 }
