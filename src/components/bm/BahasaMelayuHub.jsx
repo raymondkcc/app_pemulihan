@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, PenLine, Sparkles, Volume2 } from "lucide-react";
 import { BM_CATEGORIES } from "../../data/bm.js";
-import { getActiveStudent } from "../../utils/kembaraStore.js";
 import HurufModule from "./HurufModule.jsx";
 import VokalModule from "./VokalModule.jsx";
 import KVModule from "./KVModule.jsx";
@@ -92,26 +91,14 @@ function BacaanPemahamanModule({ onBack }) {
 }
 
 export default function BahasaMelayuHub({ onBack, onComingSoon, notice, initialMission, onMissionComplete, initialCategory, initialActivity, teachingMode = false, teacherReturnTo }) {
-  const startsHurufMission = initialMission === "huruf";
-  const startsSyllableMission = initialMission === "suku-kata";
-  const student = getActiveStudent();
-  const guestDemo = !teachingMode && Boolean(student?.isGuest);
-  const requestedCategory = BM_CATEGORIES.find((item) => item.id === initialCategory && (!guestDemo || item.id === "huruf"));
-  const [category, setCategory] = useState(startsHurufMission ? "huruf" : startsSyllableMission ? "suku-kata" : requestedCategory?.id || null);
-  const [subCategory, setSubCategory] = useState(startsSyllableMission ? "main" : requestedCategory?.subCategories.some((item) => item.id === initialActivity && item.id !== "belajar") ? initialActivity : null);
+  const requestedCategory = BM_CATEGORIES.find((item) => item.id === initialCategory);
+  const [category, setCategory] = useState(requestedCategory?.id || null);
+  const [subCategory, setSubCategory] = useState(requestedCategory?.subCategories.some((item) => item.id === initialActivity && item.id !== "belajar") ? initialActivity : null);
   const [learningChoiceOpen, setLearningChoiceOpen] = useState(false);
-  const pondUrl = new URL(initialMission === "suku-kata" ? "/kv-sound-pond?mission=suku-kata" : "/kv-sound-pond", window.location.origin);
-  const missionMap = new URLSearchParams(window.location.search).get("map");
-  if (initialMission === "suku-kata" && missionMap) pondUrl.searchParams.set("map", missionMap);
+  const pondUrl = new URL("/kv-sound-pond", window.location.origin);
   const pondHref = activityHref(`${pondUrl.pathname}${pondUrl.search}`, { teacherMode: teachingMode, returnTo: teacherReturnTo });
-  const missionLockedToHuruf = startsHurufMission;
 
   function selectCategory(catId) {
-    if (missionLockedToHuruf && catId !== "huruf") return;
-    if (guestDemo && catId !== "huruf") {
-      window.location.href = "/murid/demo-tamat";
-      return;
-    }
     setCategory(catId);
     setSubCategory(null);
     setLearningChoiceOpen(false);
@@ -135,7 +122,7 @@ export default function BahasaMelayuHub({ onBack, onComingSoon, notice, initialM
     if (subCategory) {
       setSubCategory(null);
     } else if (category) {
-      if (missionLockedToHuruf || (teachingMode && requestedCategory)) {
+      if (teachingMode && requestedCategory) {
         onBack();
         return;
       }
@@ -216,7 +203,7 @@ export default function BahasaMelayuHub({ onBack, onComingSoon, notice, initialM
         </div>
       </div>
       <div className="bm-categories-grid">
-        {(missionLockedToHuruf || guestDemo ? BM_CATEGORIES.filter((item) => item.id === "huruf") : BM_CATEGORIES).map(cat => (
+        {BM_CATEGORIES.map(cat => (
           <button
             key={cat.id}
             className={`bm-category-card bm-category-${cat.color}`}

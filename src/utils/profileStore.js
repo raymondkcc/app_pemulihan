@@ -1,24 +1,19 @@
 const STORAGE_KEY = "pemulihan-learning-profiles-v1";
 const GUEST_KEY = "pemulihan-learning-guest";
-const GUEST_COOKIE = "pemulihan_learning_guest";
-const GUEST_PROFILE = { id: "guest", nickname: "Murid", avatarId: "bintang", progress: {}, lastActivity: null, isGuest: true };
+const GUEST_PROFILE = { id: "guest", nickname: "Pemain", avatarId: "bintang", progress: {}, lastActivity: null, isGuest: true, isLocal: true };
 let guestSessionFallback = false;
 
 function setGuestSession(active) {
   guestSessionFallback = active;
   try {
-    if (active) window.sessionStorage.setItem(GUEST_KEY, "1");
-    else window.sessionStorage.removeItem(GUEST_KEY);
-  } catch { /* session-only fallback */ }
-  try { document.cookie = `${GUEST_COOKIE}=${active ? "1" : ""}; Path=/; SameSite=Lax${active ? "" : "; Max-Age=0"}`; } catch { /* in-memory fallback */ }
+    if (active) window.localStorage.setItem(GUEST_KEY, "1");
+    else window.localStorage.removeItem(GUEST_KEY);
+  } catch { /* local-only in-memory fallback */ }
 }
 
 function hasGuestSession() {
   if (guestSessionFallback) return true;
-  try {
-    if (window.sessionStorage.getItem(GUEST_KEY) === "1") return true;
-  } catch { /* check the same-origin fallback */ }
-  try { return document.cookie.split("; ").includes(`${GUEST_COOKIE}=1`); } catch { return false; }
+  try { return window.localStorage.getItem(GUEST_KEY) === "1"; } catch { return false; }
 }
 
 function readStore() {

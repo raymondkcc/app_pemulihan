@@ -1,10 +1,23 @@
+function createFact(first, second) {
+  const fact = {
+    key: `${first}x${second}`,
+    first,
+    second,
+    answer: first * second
+  };
+  const largestFactor = Math.max(first, second);
+  const minimumDifficulty = largestFactor <= 5 || first <= 2 || second <= 2
+    ? "easy"
+    : largestFactor <= 7
+      ? "medium"
+      : "hard";
+  // Keep progression metadata out of saved fact records and existing fact shapes.
+  Object.defineProperty(fact, "minimumDifficulty", { value: minimumDifficulty, enumerable: false });
+  return fact;
+}
+
 export const FACTS = Object.freeze(
-  Array.from({ length: 9 }, (_, first) => Array.from({ length: 9 }, (_, second) => ({
-    key: `${first + 1}x${second + 1}`,
-    first: first + 1,
-    second: second + 1,
-    answer: (first + 1) * (second + 1)
-  }))).flat()
+  Array.from({ length: 9 }, (_, first) => Array.from({ length: 9 }, (_, second) => createFact(first + 1, second + 1))).flat()
 );
 
 export const FACT_KEYS = Object.freeze(FACTS.map((fact) => fact.key));
@@ -16,6 +29,14 @@ export const DIFFICULTY_INFO = Object.freeze({
   medium: { label: "Sederhana", english: "Medium", speed: 0.024 },
   hard: { label: "Sukar", english: "Hard", speed: 0.034 }
 });
+
+const DIFFICULTY_RANK = Object.freeze({ easy: 0, medium: 1, hard: 2 });
+
+function factsAtDifficulty(difficulty = "hard") {
+  const level = DIFFICULTIES.includes(difficulty) ? difficulty : "hard";
+  const rank = DIFFICULTY_RANK[level];
+  return FACTS.filter((fact) => DIFFICULTY_RANK[fact.minimumDifficulty] <= rank);
+}
 
 const DEFAULT_STAT = Object.freeze({
   attempts: 0,
@@ -114,18 +135,19 @@ export function selectNextFact({
   mode = "student",
   progress = {},
   selectedKeys = FACT_KEYS,
+  difficulty = "hard",
   previousKey = null,
   rng = Math.random,
   now = Date.now()
 } = {}) {
   const stats = normaliseProgress(progress);
-  // Student mode is intentionally not filterable by the learner.  Keep the
-  // full ordered fact pool here as well as in createSessionConfig so callers
-  // cannot accidentally bypass the adaptive policy by passing selectedKeys.
+  // Student mode is intentionally not filterable by the learner. Keep the
+  // map's cumulative fact pool here so selectedKeys cannot bypass progression.
+  const availableFacts = factsAtDifficulty(difficulty);
   const allowed = new Set(mode === "student"
-    ? FACT_KEYS
+    ? availableFacts.map((fact) => fact.key)
     : (Array.isArray(selectedKeys) ? selectedKeys : FACT_KEYS));
-  let candidates = FACTS.filter((fact) => allowed.has(fact.key));
+  let candidates = availableFacts.filter((fact) => allowed.has(fact.key));
   if (!candidates.length) return null;
 
   if (candidates.length > 1 && previousKey) {
@@ -236,4 +258,8 @@ export function createSessionConfig({ mode = "student", selectedKeys = FACT_KEYS
     difficulty: DIFFICULTIES.includes(difficulty) ? difficulty : "easy",
     questionCount: questionCountForMode(mode, questionCount)
   };
+}
+
+export function getFactsForDifficulty(difficulty = "easy") {
+  return Object.freeze(factsAtDifficulty(difficulty));
 }

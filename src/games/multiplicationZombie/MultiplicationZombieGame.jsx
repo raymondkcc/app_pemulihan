@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronRight, RotateCcw, Shield, Sparkles, Volume2, VolumeX, X, Zap } from "lucide-react";
-import { getActiveAdult, getActiveStudent, whenAuthReady } from "../../utils/kembaraStore.js";
+import { getActiveStudent } from "../../utils/kembaraStore.js";
 import {
   DIFFICULTIES,
   DIFFICULTY_INFO,
@@ -13,9 +13,14 @@ import {
   operationSelectionFromNumbers
 } from "./zombieDefenseFacts.js";
 import {
+  getDefaultRangeLevel,
+  getRangeDifficulty,
+  getRangeLevel,
+  getRangeLevels,
+  hasRangeLevels
+} from "../mathGameLevels.js";
+import {
   loadMultiplicationProgress,
-  loadMultiplicationReport,
-  mergeMultiplicationProgress,
   persistMultiplicationSession
 } from "./multiplicationPersistence.js";
 import { persistStudentAssessment } from "../../utils/studentAssessments.js";
@@ -33,7 +38,7 @@ const MODE_COPY = {
     start: "Mula latihan"
   },
   teacher: {
-    eyebrow: "Mod pengajaran / Teaching mode",
+    eyebrow: "Permainan bebas / Free play",
     title: "Zombie Defense",
     start: "Mula permainan"
   }
@@ -115,7 +120,7 @@ function NumberPicker({ engine, selectedNumbers, onToggleNumber, onSelectAll, on
   const operationLabel = engine.info.label.toLowerCase();
   const note = engine.operation === "darab"
     ? "Pilih nombor sifir. Contoh: pilih 9 untuk 1 × 9 hingga 9 × 9 dan 9 × 1 hingga 9 × 9, tanpa gandaan 9 × 9."
-    : "Soalan yang menggunakan mana-mana nombor pilihan akan dimasukkan ke dalam sesi.";
+    : "Pilih nombor 1 hingga 9. Fakta dengan nombor itu sebagai pembahagi atau hasil bahagi akan dimasukkan ke dalam sesi.";
   return (
     <div className="mz-fact-picker mz-number-picker">
       <div className="mz-picker-toolbar">
@@ -138,17 +143,30 @@ function NumberPicker({ engine, selectedNumbers, onToggleNumber, onSelectAll, on
   );
 }
 
-function SetupPanel({ mode, engine, selectedNumbers, difficulty, questionCount, onToggleNumber, onSelectAll, onClearAll, onDifficulty, onQuestionCount, onStart, error, startDisabled, backHref }) {
+function SetupPanel({ mode, engine, selectedNumbers, rangeLevel, difficulty, questionCount, onToggleNumber, onSelectAll, onClearAll, onRangeLevel, onDifficulty, onQuestionCount, onStart, error, startDisabled, backHref }) {
   const copy = MODE_COPY[mode];
   const operationLabel = engine.info.label.toLowerCase();
-  const usesNumberPicker = mode === "teacher" && engine.operation === "darab";
+  const usesRangeLevels = hasRangeLevels(engine.operation);
+  const usesNumberPicker = engine.operation === "bahagi" || (mode === "teacher" && engine.operation === "darab");
+  const showsStudentLock = mode === "student" && engine.operation === "darab";
+  const showsDifficulty = mode === "teacher" && !usesRangeLevels;
+  const showsQuestionCount = mode === "teacher";
   const difficultyStep = usesNumberPicker ? "02" : "01";
   const questionCountStep = usesNumberPicker ? "03" : "02";
   const subtitle = mode === "student"
-    ? `Jawab pantas. Zombie Defense akan mencari fakta ${operationLabel} yang perlu kamu kuatkan.`
-    : usesNumberPicker
-      ? "Pilih nombor sifir untuk latihan ini, kemudian mula serangan."
-      : `Pilih tahap kesukaran untuk semua fakta ${operationLabel}, kemudian mula serangan.`;
+    ? usesRangeLevels
+      ? `Pilih julat ${operationLabel} untuk sesi adaptif ini, kemudian mula serangan.`
+      : usesNumberPicker
+        ? "Pilih fakta bahagi yang hendak dilatih, kemudian mula serangan."
+        : `Jawab pantas. Zombie Defense akan mencari fakta ${operationLabel} yang perlu kamu kuatkan.`
+    : usesRangeLevels
+      ? `Pilih julat ${operationLabel}, kemudian mula serangan.`
+      : usesNumberPicker
+        ? `Pilih fakta ${operationLabel} untuk latihan ini, kemudian mula serangan.`
+        : `Pilih tahap kesukaran untuk semua fakta ${operationLabel}, kemudian mula serangan.`;
+  const startLabel = startDisabled
+    ? (mode === "student" && !usesNumberPicker ? "Memuat analisis... / Loading analysis..." : "Pilih nombor dahulu")
+    : copy.start;
   return (
     <main className="mz-page mz-setup-page">
       <a className="mz-back-link" href={backHref}><ArrowLeft size={18} /> Kembali / Back</a>
@@ -161,7 +179,7 @@ function SetupPanel({ mode, engine, selectedNumbers, difficulty, questionCount, 
           <p className="mz-setup-prompt">Kira soalan. Masukkan jawapan sebelum zombie sampai!</p>
         </div>
 
-        {mode === "student" ? (
+        {showsStudentLock ? (
           <div className="mz-student-lock-card">
             <div className="mz-lock-icon"><Zap size={22} /></div>
             <div><strong>Latihan dipilih untuk kamu</strong><span>Semua fakta {operationLabel} · 15 soalan · kelajuan automatik</span></div>
@@ -169,32 +187,44 @@ function SetupPanel({ mode, engine, selectedNumbers, difficulty, questionCount, 
         ) : (
           <>
             {usesNumberPicker && <div className="mz-setup-section">
-              <div className="mz-section-heading"><span>01</span><div><h2>Pilih nombor sifir</h2><p>Choose the multiplication tables for this lesson.</p></div></div>
+              <div className="mz-section-heading"><span>01</span><div><h2>{engine.operation === "bahagi" ? "Pilih fakta bahagi" : "Pilih nombor sifir"}</h2><p>{engine.operation === "bahagi" ? "Choose division facts for this session." : "Choose the multiplication tables for this lesson."}</p></div></div>
               <NumberPicker engine={engine} selectedNumbers={selectedNumbers} onToggleNumber={onToggleNumber} onSelectAll={onSelectAll} onClearAll={onClearAll} />
             </div>}
-            <div className="mz-setup-options">
-              <div className="mz-setup-section mz-option-section">
-                <div className="mz-section-heading"><span>{difficultyStep}</span><div><h2>Kelajuan zombie</h2><p>Difficulty changes movement pressure.</p></div></div>
-                <div className="mz-choice-row">
-                  {DIFFICULTIES.map((level) => (
-                    <button className={`mz-choice-card ${difficulty === level ? "is-selected" : ""}`} type="button" key={level} onClick={() => onDifficulty(level)} aria-pressed={difficulty === level}>
-                      <strong>{DIFFICULTY_INFO[level].label}</strong><span>{DIFFICULTY_INFO[level].english}</span><em>{level === "easy" ? "Bernafas" : level === "medium" ? "Pantas" : "Laju"}</em>
-                    </button>
-                  ))}
-                </div>
+            {usesRangeLevels && <div className="mz-setup-section">
+              <div className="mz-section-heading"><span>01</span><div><h2>Pilih julat {engine.info.label}</h2><p>Choose the number range for this session.</p></div></div>
+              <div className="mz-choice-row mz-range-row">
+                {getRangeLevels(engine.operation).map((range) => (
+                  <button className={`mz-choice-card mz-range-card ${rangeLevel === range.id ? "is-selected" : ""}`} type="button" key={range.id} onClick={() => onRangeLevel(range.id)} aria-pressed={rangeLevel === range.id}>
+                    <strong>{range.label}</strong><span>{range.english}</span><em>{range.hint}</em>
+                  </button>
+                ))}
               </div>
-              <div className="mz-setup-section mz-option-section">
-                <div className="mz-section-heading"><span>{questionCountStep}</span><div><h2>Bilangan soalan</h2><p>Questions per session.</p></div></div>
-                <div className="mz-count-row">
-                  {QUESTION_COUNTS.map((count) => <button className={questionCount === count ? "is-selected" : ""} type="button" key={count} onClick={() => onQuestionCount(count)} aria-pressed={questionCount === count}>{count}<small>soalan</small></button>)}
-                </div>
+            </div>}
+            {(showsDifficulty || showsQuestionCount) && (
+              <div className={`mz-setup-options ${showsDifficulty ? "" : "is-single"}`}>
+                {showsDifficulty && <div className="mz-setup-section mz-option-section">
+                  <div className="mz-section-heading"><span>{difficultyStep}</span><div><h2>Kelajuan zombie</h2><p>Difficulty changes movement pressure.</p></div></div>
+                  <div className="mz-choice-row">
+                    {DIFFICULTIES.map((level) => (
+                      <button className={`mz-choice-card ${difficulty === level ? "is-selected" : ""}`} type="button" key={level} onClick={() => onDifficulty(level)} aria-pressed={difficulty === level}>
+                        <strong>{DIFFICULTY_INFO[level].label}</strong><span>{DIFFICULTY_INFO[level].english}</span><em>{level === "easy" ? "Bernafas" : level === "medium" ? "Pantas" : "Laju"}</em>
+                      </button>
+                    ))}
+                  </div>
+                </div>}
+                {showsQuestionCount && <div className="mz-setup-section mz-option-section">
+                  <div className="mz-section-heading"><span>{questionCountStep}</span><div><h2>Bilangan soalan</h2><p>Questions per session.</p></div></div>
+                  <div className="mz-count-row">
+                    {QUESTION_COUNTS.map((count) => <button className={questionCount === count ? "is-selected" : ""} type="button" key={count} onClick={() => onQuestionCount(count)} aria-pressed={questionCount === count}>{count}<small>soalan</small></button>)}
+                  </div>
+                </div>}
               </div>
-            </div>
+            )}
           </>
         )}
 
         {error && <p className="mz-error" role="alert">{error}</p>}
-        <button className="mz-start-button" type="button" onClick={onStart} disabled={startDisabled}><Sparkles size={22} /> {startDisabled ? (mode === "student" ? "Memuat analisis... / Loading analysis..." : "Pilih nombor dahulu") : copy.start} <ChevronRight size={21} /></button>
+        <button className="mz-start-button" type="button" onClick={onStart} disabled={startDisabled}><Sparkles size={22} /> {startLabel} <ChevronRight size={21} /></button>
       </section>
     </main>
   );
@@ -230,19 +260,30 @@ function GameSummary({ mode, operationInfo, summary, weakFacts, saveState, onRep
 }
 
 export default function MultiplicationZombieGame({ initialMode = "student", initialOperation = "darab", assessmentMode = false, onComplete, backHref }) {
-  const mode = initialMode === "teacher" ? "teacher" : "student";
-  const returnHref = backHref || (mode === "teacher" ? "/cikgu/mengajar?subject=math" : "/murid/matematik/aktiviti");
+  // All players use the same unrestricted local free-play flow.
+  const mode = "teacher";
+  const returnHref = backHref || "/murid/matematik/aktiviti";
   const operation = OPERATION_KEYS.includes(initialOperation) ? initialOperation : "darab";
   const engine = useMemo(() => createOperationEngine(operation), [operation]);
   const operationInfo = engine.info;
-  const student = mode === "student" ? getActiveStudent() : null;
+  const student = getActiveStudent();
   const [phase, setPhase] = useState("setup");
   const [selectedNumbers, setSelectedNumbers] = useState(buildInitialNumberSelection);
-  const selectedKeys = useMemo(() => engine.operation === "darab"
+  const [rangeLevels, setRangeLevels] = useState(() => ({
+    tambah: getDefaultRangeLevel("tambah"),
+    tolak: getDefaultRangeLevel("tolak")
+  }));
+  const rangeLevel = getRangeLevel(operation, rangeLevels[operation]);
+  const rangeLevelId = rangeLevel?.id || null;
+  const usesRangeLevels = hasRangeLevels(operation);
+  const rangeDifficulty = usesRangeLevels ? getRangeDifficulty(operation, rangeLevelId) : null;
+  const honorsFactSelection = operation === "bahagi";
+  const requiresNumberSelection = operation === "bahagi" || operation === "darab";
+  const selectedKeys = useMemo(() => operation === "darab" || operation === "bahagi"
     ? selectedKeysForNumbers(engine, selectedNumbers)
-    : new Set(engine.factKeys), [engine, selectedNumbers]);
-  const [difficulty, setDifficulty] = useState(mode === "student" ? "easy" : "medium");
-  const [questionCount, setQuestionCount] = useState(mode === "student" ? 15 : 15);
+    : new Set(engine.factKeys), [engine, operation, selectedNumbers]);
+  const [difficulty, setDifficulty] = useState("medium");
+  const [questionCount, setQuestionCount] = useState(15);
   const [question, setQuestion] = useState(null);
   const [answerInput, setAnswerInput] = useState("");
   const [answeredCount, setAnsweredCount] = useState(0);
@@ -256,9 +297,9 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
   const [progress, setProgress] = useState(() => operation === "darab"
     ? loadMultiplicationProgress(student)
     : loadZombieDefenseProgress(engine, student, operation));
-  const [progressReady, setProgressReady] = useState(() => mode !== "student" || !student?.id || student?.isGuest || operation !== "darab");
+  const [progressReady] = useState(true);
   const progressRef = useRef(progress);
-  const sessionRef = useRef({ sessionId: "", answered: 0, correct: 0, wrong: 0, waves: 0, consecutiveCorrect: 0, consecutiveWrong: 0, currentDifficulty: mode === "student" ? "easy" : "medium", outcomes: [], startedAt: 0, finished: false });
+  const sessionRef = useRef({ sessionId: "", answered: 0, correct: 0, wrong: 0, waves: 0, consecutiveCorrect: 0, consecutiveWrong: 0, currentDifficulty: "medium", outcomes: [], startedAt: 0, finished: false });
   const submissionLockedRef = useRef(false);
   const zombieHitsRef = useRef(0);
   const currentQuestionRef = useRef(null);
@@ -268,37 +309,20 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
   const toneAudioRef = useRef(null);
   const bgmRef = useRef(null);
   const studentId = student?.id || null;
+  const selectedNumberLabel = `${selectedNumbers.size} nombor dipilih`;
+  const rangeSelectionLabel = rangeLevel ? `Julat ${rangeLevel.label}` : null;
+  const activeDifficulty = usesRangeLevels ? rangeDifficulty : difficulty;
+  const activeDifficultyInfo = DIFFICULTY_INFO[activeDifficulty] || DIFFICULTY_INFO.easy;
+  const stageSelectionLabel = mode === "student"
+    ? rangeSelectionLabel || (operation === "bahagi" ? selectedNumberLabel : "Fakta dipilih untuk kamu")
+    : rangeSelectionLabel || (operation === "darab" || operation === "bahagi"
+      ? selectedNumberLabel
+      : `Semua fakta ${operationInfo.label.toLowerCase()}`);
 
   phaseRef.current = phase;
   progressRef.current = progress;
   currentQuestionRef.current = question;
 
-  useEffect(() => {
-    if (mode !== "teacher") return undefined;
-    let cancelled = false;
-    whenAuthReady().then(() => {
-      if (!cancelled && !getActiveAdult()) window.location.replace("/cikgu");
-    });
-    return () => { cancelled = true; };
-  }, [mode]);
-
-  useEffect(() => {
-    if (mode !== "student" || !studentId || student?.isGuest || operation !== "darab") return undefined;
-    let cancelled = false;
-    setProgressReady(false);
-    loadMultiplicationReport(studentId).then((rows) => {
-      if (cancelled || !rows.length) return;
-      const remote = Object.fromEntries(rows.map(({ key, ...stat }) => [key, stat]));
-      const merged = mergeMultiplicationProgress(progressRef.current, remote);
-      progressRef.current = merged;
-      setProgress(merged);
-    }).catch(() => {
-      // Local progress remains available when the report is offline.
-    }).finally(() => {
-      if (!cancelled) setProgressReady(true);
-    });
-    return () => { cancelled = true; };
-  }, [mode, operation, student?.isGuest, studentId]);
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
@@ -343,13 +367,14 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
   }, []);
 
   const chooseNextQuestion = useCallback((nextProgress, previousKey = null) => {
-    const config = engine.createSessionConfig({ mode, selectedKeys: [...selectedKeys], difficulty: sessionRef.current.currentDifficulty, questionCount });
-    const next = engine.selectNextFact({ mode, progress: nextProgress, selectedKeys: config.selectedKeys, difficulty: config.difficulty, previousKey });
+    const questionDifficulty = sessionRef.current.currentDifficulty;
+    const config = engine.createSessionConfig({ mode, selectedKeys: [...selectedKeys], difficulty: questionDifficulty, rangeLevel: rangeLevelId, honorSelection: honorsFactSelection, questionCount });
+    const next = engine.selectNextFact({ mode, progress: nextProgress, selectedKeys: config.selectedKeys, difficulty: config.difficulty, rangeLevel: config.rangeLevel, honorSelection: config.honorSelection, previousKey });
     setQuestion(next);
     currentQuestionRef.current = next;
     setAnswerInput("");
     return next;
-  }, [engine, mode, questionCount, selectedKeys]);
+  }, [engine, honorsFactSelection, mode, questionCount, rangeLevelId, selectedKeys]);
 
   const finishSession = useCallback(async (reason = "complete") => {
     if (sessionRef.current.finished) return;
@@ -362,12 +387,12 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
     const sessionSummary = {
       mode,
       operation,
-      questionCount: mode === "student" ? 15 : questionCount,
+      questionCount,
       answered: session.answered,
       correct: session.correct,
       wrong: session.wrong,
       waves: session.waves,
-      difficultyStart: mode === "student" ? "easy" : difficulty,
+      difficultyStart: session.startDifficulty || difficulty,
       difficultyEnd: session.currentDifficulty,
       reason,
       startedAt: new Date(session.startedAt || Date.now()).toISOString(),
@@ -375,7 +400,7 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
       sessionId: session.sessionId
     };
     setSummary(sessionSummary);
-    if (assessmentMode && mode === "student" && studentId) {
+    if (assessmentMode && studentId) {
       void persistStudentAssessment({
         studentId,
         subject: "math",
@@ -385,7 +410,7 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
       });
     }
     const notifyMissionComplete = () => {
-      if (mode === "student" && operation === "darab" && reason === "complete") onComplete?.();
+      if (onComplete && reason === "complete") onComplete();
     };
     if (!studentId) {
       setSaveState({ kind: "local", text: "Sesi ini sudah selesai. / Session complete." });
@@ -411,32 +436,31 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
     if (!result.ok) {
       setSaveState({ kind: "offline", text: "Tidak dapat menyimpan pada peranti ini. / Could not save on this device." });
     } else if (result.localOnly) {
-      setSaveState({ kind: "offline", text: "Disimpan pada peranti ini sahaja. / Saved on this device only." });
+      setSaveState({ kind: "saved", text: "Analisis disimpan pada peranti ini. / Analysis saved on this device." });
     } else {
-      setSaveState({ kind: "saved", text: "Analisis disimpan dalam Firebase. / Analysis saved in Firebase." });
+      setSaveState({ kind: "saved", text: "Analisis disimpan pada peranti ini. / Analysis saved on this device." });
     }
     notifyMissionComplete();
   }, [assessmentMode, difficulty, engine, mode, onComplete, operation, questionCount, soundOn, studentId]);
 
   const startSession = useCallback(() => {
-    if (mode === "student" && !progressReady) return;
-    if (mode === "teacher" && operation === "darab" && selectedKeys.size === 0) {
+    if (!progressReady) return;
+    if (requiresNumberSelection && selectedKeys.size === 0) {
       setError(`Pilih sekurang-kurangnya satu nombor ${operationInfo.label.toLowerCase()} dahulu.`);
       return;
     }
-    const startingProgress = mode === "student"
-      ? progressRef.current
-      : (operation === "darab" ? loadMultiplicationProgress(student) : loadZombieDefenseProgress(engine, student, operation));
-    const startingDifficulty = mode === "student" ? "easy" : difficulty;
-    const config = engine.createSessionConfig({ mode, selectedKeys: [...selectedKeys], difficulty: startingDifficulty, questionCount });
-    const firstQuestion = engine.selectNextFact({ mode, progress: startingProgress, selectedKeys: config.selectedKeys, difficulty: config.difficulty });
+    const startingProgress = progressRef.current;
+    const startingDifficulty = usesRangeLevels ? rangeDifficulty : difficulty;
+    const questionDifficulty = startingDifficulty;
+    const config = engine.createSessionConfig({ mode, selectedKeys: [...selectedKeys], difficulty: questionDifficulty, rangeLevel: rangeLevelId, honorSelection: honorsFactSelection, questionCount });
+    const firstQuestion = engine.selectNextFact({ mode, progress: startingProgress, selectedKeys: config.selectedKeys, difficulty: config.difficulty, rangeLevel: config.rangeLevel, honorSelection: config.honorSelection });
     if (!firstQuestion) {
       setError("Tiada fakta tersedia untuk sesi ini.");
       return;
     }
     progressRef.current = startingProgress;
     setProgress(startingProgress);
-    sessionRef.current = { sessionId: `zd-${operation}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, answered: 0, correct: 0, wrong: 0, waves: 0, consecutiveCorrect: 0, consecutiveWrong: 0, currentDifficulty: startingDifficulty, outcomes: [], startedAt: Date.now(), finished: false };
+    sessionRef.current = { sessionId: `zd-${operation}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, answered: 0, correct: 0, wrong: 0, waves: 0, consecutiveCorrect: 0, consecutiveWrong: 0, startDifficulty: startingDifficulty, currentDifficulty: startingDifficulty, outcomes: [], startedAt: Date.now(), finished: false };
     submissionLockedRef.current = false;
     zombieHitsRef.current = 0;
     setQuestion(firstQuestion);
@@ -455,11 +479,11 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
       bgmRef.current.currentTime = 0;
       bgmRef.current.play()?.catch?.(() => {});
     }
-  }, [difficulty, engine, mode, operation, operationInfo.label, progressReady, questionCount, selectedKeys, soundOn, student]);
+  }, [difficulty, engine, honorsFactSelection, mode, operation, operationInfo.label, progressReady, questionCount, rangeDifficulty, rangeLevelId, requiresNumberSelection, selectedKeys, soundOn, student, usesRangeLevels]);
 
   const moveToNextQuestion = useCallback(() => {
     if (phaseRef.current !== "playing" || sessionRef.current.finished) return;
-    if (sessionRef.current.answered >= (mode === "student" ? 15 : questionCount)) {
+    if (sessionRef.current.answered >= questionCount) {
       finishSession("complete");
       return;
     }
@@ -491,7 +515,10 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
       session.consecutiveWrong += 1;
       session.consecutiveCorrect = 0;
     }
-    if (mode === "student") session.currentDifficulty = getNextDifficulty(session.currentDifficulty, session);
+    {
+      const nextDifficulty = getNextDifficulty(session.currentDifficulty, session);
+      session.currentDifficulty = nextDifficulty;
+    }
     setAnsweredCount(session.answered);
     setCorrect(session.correct);
     setWrong(session.wrong);
@@ -500,7 +527,7 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
     setAnswerInput("");
     playTone(toneAudioRef, isCorrect ? "correct" : "wrong", soundOn);
 
-    const total = mode === "student" ? 15 : questionCount;
+    const total = questionCount;
     const answerDelay = isCorrect && zombieHitsRef.current >= 3 ? 1350 : isCorrect ? 820 : 260;
     if (session.answered >= total) {
       schedule(() => finishSession("complete"), answerDelay);
@@ -538,7 +565,7 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
     operationInfo,
     question,
     answeredCount,
-    questionCount: mode === "student" ? 15 : questionCount,
+    questionCount,
     action: lastAction
   }), [answeredCount, lastAction, mode, operation, operationInfo, phase, question, questionCount]);
 
@@ -554,7 +581,7 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
   const weakFacts = useMemo(() => engine.getWeakFacts(progress), [engine, progress]);
 
   if (phase === "setup") {
-    return <SetupPanel mode={mode} engine={engine} selectedNumbers={selectedNumbers} difficulty={difficulty} questionCount={questionCount} onToggleNumber={toggleNumber} onSelectAll={() => setSelectedNumbers(selectAllNumbers())} onClearAll={() => setSelectedNumbers(new Set())} onDifficulty={setDifficulty} onQuestionCount={setQuestionCount} onStart={startSession} error={error} startDisabled={mode === "student" ? !progressReady : operation === "darab" && selectedKeys.size === 0} backHref={returnHref} />;
+    return <SetupPanel mode={mode} engine={engine} selectedNumbers={selectedNumbers} rangeLevel={rangeLevelId} difficulty={difficulty} questionCount={questionCount} onToggleNumber={toggleNumber} onSelectAll={() => setSelectedNumbers(selectAllNumbers())} onClearAll={() => setSelectedNumbers(new Set())} onRangeLevel={(id) => setRangeLevels((current) => ({ ...current, [operation]: id }))} onDifficulty={setDifficulty} onQuestionCount={setQuestionCount} onStart={startSession} error={error} startDisabled={!progressReady || (requiresNumberSelection && selectedKeys.size === 0)} backHref={returnHref} />;
   }
 
   if (phase === "summary" && summary) {
@@ -572,16 +599,17 @@ export default function MultiplicationZombieGame({ initialMode = "student", init
         <section className="mz-stage-panel">
           <ZombieCanvas state={gameState} onBrainReached={() => finishSession("brain")} onZombieDefeated={() => { sessionRef.current.waves += 1; zombieHitsRef.current = 0; }} />
           <p className="mz-game-prompt">Kira soalan, kemudian serang zombie dengan jawapan yang betul.</p>
-          <div className="mz-stage-caption"><span><Shield size={15} /> {mode === "student" ? "Fakta dipilih untuk kamu" : operation === "darab" ? `${selectedNumbers.size} nombor dipilih` : `Semua fakta ${operationInfo.label.toLowerCase()}`}</span><span><Zap size={15} /> {mode === "student" ? "Kelajuan automatik" : DIFFICULTY_INFO[difficulty].label}</span></div>
+          <div className="mz-stage-caption"><span><Shield size={15} /> {stageSelectionLabel}</span><span><Zap size={15} /> Kelajuan {activeDifficultyInfo.label}</span></div>
         </section>
         <aside className="mz-answer-panel">
           <div className="mz-answer-heading"><span>Jawapan kamu / Your answer</span><strong>{question ? factExpression(question, operationInfo).replace(` = ${question.answer}`, " = ?") : "—"}</strong></div>
           <div className="mz-answer-display" aria-live="polite">{answerInput || <span>?</span>}</div>
           <Keypad value={answerInput} onInput={(value) => setAnswerInput((current) => current.length >= 3 ? current : `${current}${value}`)} onDelete={() => setAnswerInput((value) => value.slice(0, -1))} onSubmit={submitAnswer} disabled={phase !== "playing"} />
-          <div className="mz-live-stats"><div><strong>{correct}</strong><span>Betul</span></div><div><strong>{wrong}</strong><span>Salah</span></div><div><strong>{Math.max(0, (mode === "student" ? 15 : questionCount) - answeredCount)}</strong><span>Menunggu</span></div></div>
+          <div className="mz-live-stats"><div><strong>{correct}</strong><span>Betul</span></div><div><strong>{wrong}</strong><span>Salah</span></div><div><strong>{Math.max(0, questionCount - answeredCount)}</strong><span>Menunggu</span></div></div>
           <p className="mz-keyboard-hint">Tip: taip nombor pada papan kekunci atau tekan Enter untuk menyerang.</p>
         </aside>
       </div>
     </main>
   );
 }
+

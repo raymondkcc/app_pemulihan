@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Bug, Clock3, Flame, Heart, HeartCrack, Play, RotateCcw, Sparkles, Target, Timer, Volume2, VolumeX, Zap } from "lucide-react";
+import {
+  createRangeQuestion,
+  getDefaultRangeLevel,
+  getRangeDifficulty,
+  getRangeLevel,
+  getRangeLevels,
+  hasRangeLevels
+} from "../mathGameLevels.js";
 
 const IMAGES = {
   fly: "/images/mosquito/mosquito-fly.png",
@@ -31,13 +39,34 @@ const LEVELS = {
   sukar: { label: "Sukar", scoreHint: "Nombor besar" }
 };
 
+const RANGE_DIFFICULTY_TO_LEVEL = {
+  easy: "mudah",
+  medium: "sederhana",
+  hard: "sukar"
+};
+
+const DIVISION_FACTS = Object.freeze(
+  Array.from({ length: 9 }, (_, divisorIndex) => (
+    Array.from({ length: 9 }, (_, quotientIndex) => {
+      const divisor = divisorIndex + 1;
+      const quotient = quotientIndex + 1;
+      return { a: divisor * quotient, b: divisor, answer: quotient, divisor, quotient };
+    })
+  )).flat()
+);
+
 let mosquitoSequence = 0;
 
 function rand(min, max) {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
-function makeQuestion(op, level) {
+function divisionFactsForNumbers(numbers) {
+  if (!numbers.size) return DIVISION_FACTS;
+  return DIVISION_FACTS.filter((fact) => numbers.has(fact.divisor) || numbers.has(fact.quotient));
+}
+
+function makeQuestion(op, level, rangeLevelId, divisionNumbers) {
   const easy = level === "mudah";
   const hard = level === "sukar";
   let a;
@@ -45,19 +74,13 @@ function makeQuestion(op, level) {
   let answer;
 
   if (op === "tambah") {
-    a = easy ? rand(1, 10) : hard ? rand(11, 50) : rand(3, 20);
-    b = easy ? rand(1, 10) : hard ? rand(11, 50) : rand(3, 20);
-    answer = a + b;
+    return createRangeQuestion(op, rangeLevelId);
   } else if (op === "tolak") {
-    a = easy ? rand(5, 15) : hard ? rand(30, 99) : rand(12, 40);
-    b = rand(1, a);
-    answer = a - b;
+    return createRangeQuestion(op, rangeLevelId);
   } else if (op === "bahagi") {
-    const divisor = easy ? rand(1, 5) : hard ? rand(1, 12) : rand(1, 9);
-    const quotient = easy ? rand(1, 5) : hard ? rand(1, 12) : rand(1, 9);
-    a = divisor * quotient;
-    b = divisor;
-    answer = quotient;
+    const candidates = divisionFactsForNumbers(divisionNumbers);
+    const fact = candidates[rand(0, candidates.length - 1)] || DIVISION_FACTS[0];
+    return { a: fact.a, b: fact.b, answer: fact.answer };
   } else {
     a = easy ? rand(2, 5) : hard ? rand(6, 12) : rand(3, 9);
     b = easy ? rand(2, 5) : hard ? rand(3, 12) : rand(3, 9);
@@ -207,13 +230,17 @@ function Floater({ floater }) {
   );
 }
 export default function MosquitoSplatGame({ initialOp = null, initialMode = "student", backHref }) {
-  const teacherMode = initialMode === "teacher";
   const [phase, setPhase] = useState("loading");
   const [loadProgress, setLoadProgress] = useState(0);
   const [op, setOp] = useState(initialOp && OP_INFO[initialOp] ? initialOp : "tambah");
   const [tool, setTool] = useState("swatter");
   const [mode, setMode] = useState("fast");
   const [level, setLevel] = useState("sederhana");
+  const [rangeLevels, setRangeLevels] = useState(() => ({
+    tambah: getDefaultRangeLevel("tambah"),
+    tolak: getDefaultRangeLevel("tolak")
+  }));
+  const [selectedDivisionNumbers, setSelectedDivisionNumbers] = useState(() => new Set());
   const [question, setQuestion] = useState(null);
   const [mosquitoes, setMosquitoes] = useState([]);
   const [score, setScore] = useState(0);
@@ -228,6 +255,16 @@ export default function MosquitoSplatGame({ initialOp = null, initialMode = "stu
   const [shaking, setShaking] = useState(false);
   const [floaters, setFloaters] = useState([]);
   const [elapsed, setElapsed] = useState(0);
+  const rangeLevel = getRangeLevel(op, rangeLevels[op]);
+  const rangeLevelId = rangeLevel?.id || null;
+  const effectiveLevel = hasRangeLevels(op)
+    ? (RANGE_DIFFICULTY_TO_LEVEL[getRangeDifficulty(op, rangeLevelId)] || "sederhana")
+    : level;
+  const needsDivisionFacts = op === "bahagi" && selectedDivisionNumbers.size === 0;
+  const startDisabled = needsDivisionFacts;
+  const divisionFactCount = selectedDivisionNumbers.size
+    ? divisionFactsForNumbers(selectedDivisionNumbers).length
+    : 0;
 
   const audioRef = useRef({});
   const fieldRef = useRef(null);
@@ -352,9 +389,10 @@ export default function MosquitoSplatGame({ initialOp = null, initialMode = "stu
   }
 
   function beginGame() {
-    const nextQuestion = makeQuestion(op, level);
+    if (needsDivisionFacts) return;
+    const nextQuestion = makeQuestion(op, effectiveLevel, rangeLevelId, selectedDivisionNumbers);
     const size = { width: fieldRef.current?.clientWidth || 900, height: fieldRef.current?.clientHeight || 560 };
-    const count = level === "mudah" ? 4 : level === "sederhana" ? 5 : 6;
+    const count = effectiveLevel === "mudah" ? 4 : effectiveLevel === "sederhana" ? 5 : 6;
     const spawns = createMosquitoes(nextQuestion, op, count, size);
     setQuestion(nextQuestion);
     questionRef.current = nextQuestion;
@@ -395,8 +433,8 @@ export default function MosquitoSplatGame({ initialOp = null, initialMode = "stu
 
     const spawner = window.setInterval(() => {
       const size = { width: fieldRef.current?.clientWidth || 900, height: fieldRef.current?.clientHeight || 560 };
-      const maxBugs = level === "mudah" ? 5 : level === "sederhana" ? 6 : 7;
-      const currentQuestion = questionRef.current || makeQuestion(opRef.current, level);
+      const maxBugs = effectiveLevel === "mudah" ? 5 : effectiveLevel === "sederhana" ? 6 : 7;
+      const currentQuestion = questionRef.current || makeQuestion(opRef.current, effectiveLevel, rangeLevelId, selectedDivisionNumbers);
       setMosquitoes((current) => {
         const alive = current.filter((m) => m.phase === "flying");
         if (alive.length >= maxBugs) return current;
@@ -409,7 +447,7 @@ export default function MosquitoSplatGame({ initialOp = null, initialMode = "stu
       window.clearInterval(clock);
       window.clearInterval(spawner);
     };
-  }, [phase, level, stopAmbient]);
+  }, [phase, effectiveLevel, rangeLevelId, selectedDivisionNumbers, stopAmbient]);
 
   const finishGame = useCallback(() => {
     setPhase("over");
@@ -448,11 +486,11 @@ export default function MosquitoSplatGame({ initialOp = null, initialMode = "stu
         setMosquitoes((current) => current.filter((m) => m.id !== item.id));
       }, 3200);
       window.setTimeout(() => {
-        const nextQuestion = makeQuestion(opRef.current, level);
+        const nextQuestion = makeQuestion(opRef.current, effectiveLevel, rangeLevelId, selectedDivisionNumbers);
         questionRef.current = nextQuestion;
         setQuestion(nextQuestion);
         const size = { width: fieldRef.current?.clientWidth || 900, height: fieldRef.current?.clientHeight || 560 };
-        const count = level === "mudah" ? 4 : level === "sederhana" ? 5 : 6;
+        const count = effectiveLevel === "mudah" ? 4 : effectiveLevel === "sederhana" ? 5 : 6;
         const fresh = createMosquitoes(nextQuestion, opRef.current, count, size);
         setMosquitoes((current) => [...current.filter((m) => m.phase !== "flying"), ...fresh]);
       }, 680);
@@ -489,12 +527,21 @@ export default function MosquitoSplatGame({ initialOp = null, initialMode = "stu
     });
   }
 
+  function toggleDivisionNumber(number) {
+    setSelectedDivisionNumbers((current) => {
+      const next = new Set(current);
+      if (next.has(number)) next.delete(number);
+      else next.add(number);
+      return next;
+    });
+  }
+
   const opInfo = OP_INFO[op];
   const accuracy = correct + wrong ? Math.round((correct / (correct + wrong)) * 100) : 0;
   return (
     <main className="mos-app">
       <header className="mos-topbar">
-            <a className="mos-home-link" href={backHref || (teacherMode ? "/cikgu/mengajar?subject=math" : "/murid/matematik/aktiviti")} aria-label="Kembali">
+            <a className="mos-home-link" href={backHref || "/murid/matematik/aktiviti"} aria-label="Kembali">
           <ArrowLeft size={17} /> <span>Ruang</span>
         </a>
         <div className="mos-brand">
@@ -603,26 +650,83 @@ export default function MosquitoSplatGame({ initialOp = null, initialMode = "stu
               </div>
             </div>
 
-            <div className="mos-option-group">
-              <h2><Target size={16} /> Tahap</h2>
-              <div className="mos-option-row mos-level-row">
-                {Object.entries(LEVELS).map(([id, info]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`mos-level-card ${level === id ? "is-selected" : ""}`}
-                    onClick={() => setLevel(id)}
-                    aria-pressed={level === id}
-                  >
-                    <strong>{info.label}</strong>
-                    <em>{info.scoreHint}</em>
-                  </button>
-                ))}
+            {hasRangeLevels(op) ? (
+              <div className="mos-option-group">
+                <h2><Target size={16} /> Tahap {opInfo.label}</h2>
+                <div className="mos-option-row mos-level-row">
+                  {getRangeLevels(op).map((range) => (
+                    <button
+                      key={range.id}
+                      type="button"
+                      className={`mos-level-card ${rangeLevelId === range.id ? "is-selected" : ""}`}
+                      onClick={() => setRangeLevels((current) => ({ ...current, [op]: range.id }))}
+                      aria-pressed={rangeLevelId === range.id}
+                    >
+                      <strong>{range.label}</strong>
+                      <em>{range.english}</em>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : op === "bahagi" ? (
+              <div className="mos-option-group">
+                <h2><Target size={16} /> Fakta Bahagi</h2>
+                <div className="mos-fact-picker">
+                  <div className="mos-fact-toolbar">
+                    <div>
+                      <strong>{selectedDivisionNumbers.size}/9</strong>
+                      <span>nombor dipilih</span>
+                    </div>
+                    <div className="mos-fact-actions">
+                      <button type="button" onClick={() => setSelectedDivisionNumbers(new Set(Array.from({ length: 9 }, (_, index) => index + 1)))}>Pilih semua</button>
+                      <button type="button" onClick={() => setSelectedDivisionNumbers(new Set())}>Kosongkan</button>
+                    </div>
+                  </div>
+                  <div className="mos-number-grid" role="group" aria-label="Pilih fakta bahagi">
+                    {Array.from({ length: 9 }, (_, index) => {
+                      const number = index + 1;
+                      const selected = selectedDivisionNumbers.has(number);
+                      const factCount = divisionFactsForNumbers(new Set([number])).length;
+                      return (
+                        <button
+                          key={number}
+                          type="button"
+                          className={`mos-number-card ${selected ? "is-selected" : ""}`}
+                          onClick={() => toggleDivisionNumber(number)}
+                          aria-pressed={selected}
+                        >
+                          <strong>{number}</strong>
+                          <span>{factCount} fakta</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mos-fact-total">{divisionFactCount} fakta bahagi tersedia untuk sesi ini.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="mos-option-group">
+                <h2><Target size={16} /> Tahap</h2>
+                <div className="mos-option-row mos-level-row">
+                  {Object.entries(LEVELS).map(([id, info]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`mos-level-card ${level === id ? "is-selected" : ""}`}
+                      onClick={() => setLevel(id)}
+                      aria-pressed={level === id}
+                    >
+                      <strong>{info.label}</strong>
+                      <em>{info.scoreHint}</em>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
-            <button className="mos-start-button" type="button" onClick={beginGame}>
-              <Play size={19} fill="currentColor" /> Mula! <ArrowRight size={17} />
+            {needsDivisionFacts && <p className="mos-fact-warning" role="status">Pilih sekurang-kurangnya satu fakta bahagi untuk mula.</p>}
+            <button className="mos-start-button" type="button" onClick={beginGame} disabled={startDisabled}>
+              {startDisabled ? "Pilih fakta dahulu" : <><Play size={19} fill="currentColor" /> Mula! <ArrowRight size={17} /></>}
             </button>
           </div>
         </section>

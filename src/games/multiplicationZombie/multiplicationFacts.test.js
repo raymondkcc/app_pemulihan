@@ -9,6 +9,7 @@ import {
   factAccuracy,
   factCategory,
   factDeltasFromOutcomes,
+  getFactsForDifficulty,
   getNextDifficulty,
   recordFactOutcome,
   selectNextFact
@@ -59,6 +60,20 @@ test("student selection ignores a learner-provided fact filter", () => {
   const next = selectNextFact({ mode: "student", selectedKeys: ["1x1"], rng: () => 0.999 });
   assert.notEqual(next.key, "1x1");
   assert.equal(FACT_KEYS.includes(next.key), true);
+});
+
+test("difficulty pools keep early map questions easy", () => {
+  const easyKeys = new Set(getFactsForDifficulty("easy").map((fact) => fact.key));
+  const mediumKeys = new Set(getFactsForDifficulty("medium").map((fact) => fact.key));
+  const hardKeys = new Set(getFactsForDifficulty("hard").map((fact) => fact.key));
+
+  assert.ok(easyKeys.has("1x9"));
+  assert.ok(easyKeys.has("5x5"));
+  assert.ok(!easyKeys.has("6x6"));
+  assert.ok(!mediumKeys.has("8x8"));
+  assert.ok(hardKeys.has("8x8"));
+  assert.ok(easyKeys.isSubsetOf(mediumKeys));
+  assert.ok(mediumKeys.isSubsetOf(hardKeys));
 });
 
 test("weak facts receive more adaptive selections than mastered facts", () => {

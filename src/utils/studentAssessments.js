@@ -1,6 +1,3 @@
-import { collection, doc, getDocs, setDoc } from "firebase/firestore";
-import { auth, db } from "./firebase.js";
-
 export const ASSESSMENT_SKILLS = {
   bm: [
     { id: "huruf", label: "Huruf" },
@@ -17,54 +14,29 @@ export const ASSESSMENT_SKILLS = {
   ]
 };
 
-export async function persistStudentAssessment({ studentId, subject, skillId, score, total }) {
-  if (!studentId || studentId === "guest" || studentId === "demo-student") return { ok: false, localOnly: true };
-  const key = `pemulihan-assessments-v1:${studentId}`;
-  const record = {
-    id: `${subject}_${skillId}`,
-    studentId,
-    subject,
-    skillId,
-    score: Number(score) || 0,
-    total: Number(total) || 0,
-    percentage: total ? Math.round((Number(score) / Number(total)) * 100) : 0,
-    passed: Number(score) === Number(total),
-    updatedAt: new Date().toISOString()
-  };
+function keyFor(studentId) { return `pemulihan-assessments-v1:${studentId || "local-player"}`; }
+function read(studentId) {
   try {
-    const current = JSON.parse(window.localStorage.getItem(key) || "[]");
-    const rows = Array.isArray(current) ? current.filter((item) => item.id !== record.id) : [];
-    window.localStorage.setItem(key, JSON.stringify([...rows, record]));
-    if (!auth.currentUser) return { ok: true, localOnly: true, data: record };
-    await setDoc(doc(db, "students", studentId, "assessmentResults", record.id), record, { merge: true });
-    return { ok: true, localOnly: false, data: record };
-  } catch (error) {
-    return { ok: false, localOnly: true, error };
-  }
-}
-export async function loadStudentAssessmentResults(studentId) {
-  if (!studentId) return [];
-  try {
-    const snapshot = await getDocs(collection(db, "students", studentId, "assessmentResults"));
-    if (snapshot.docs.length) return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
-  } catch {
-    // Fall back to the device copy when offline or before rules are deployed.
-  }
-  try {
-    const rows = JSON.parse(window.localStorage.getItem(`pemulihan-assessments-v1:${studentId}`) || "[]");
+    const rows = JSON.parse(window.localStorage.getItem(keyFor(studentId)) || "[]");
     return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
   }
 }
+function write(studentId, rows) {
+  try { window.localStorage.setItem(keyFor(studentId), JSON.stringify(rows)); } catch { /* local-only fallback */ }
+  return rows;
+}
 
-export function getAssessmentSummary(subject, rows = []) {
-  const skills = ASSESSMENT_SKILLS[subject] || [];
-  const bySkill = new Map(rows.filter((row) => row.subject === subject).map((row) => [row.skillId, row]));
-  const results = skills.map((skill) => ({ ...skill, result: bySkill.get(skill.id) || null }));
-  return {
-    results,
-    passed: results.filter((item) => item.result?.passed === true).length,
-    total: results.length
-  };
+export async function persistStudentAssessment({ studentId, subject, skillId, score, total }) {
+  const record = { id: `${subject}-${skillId}`, studentId, subject, skillId, score: Number(score) || 0, total: Number(total) || 0, updatedAt: new Date().toISOString() };
+  const rows = [...read(studentId).filter((item) => item.id !== record.id), record];
+  write(studentId, rows);
+  return { ok: true, localOnly: true, record };
+}
+export async function loadStudentAssessmentResults(studentId) { return read(studentId); }
+export function getAssessmentSummary(rows = []) {
+  const total = rows.reduce((sum, row) => sum + (Number(row.total) || 0), 0);
+  const score = rows.reduce((sum, row) => sum + (Number(row.score) || 0), 0);
+  return { score, total, percentage: total ? Math.round((score / total) * 100) : 0 };
 }

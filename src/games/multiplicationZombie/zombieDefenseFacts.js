@@ -1,4 +1,5 @@
 import { DIFFICULTIES, DIFFICULTY_INFO, FACTS as MULTIPLICATION_FACTS, QUESTION_COUNTS } from "./multiplicationFacts.js";
+import { getRangeLevel, isFactInRange } from "../mathGameLevels.js";
 
 export const OPERATION_KEYS = Object.freeze(["tambah", "tolak", "darab", "bahagi"]);
 
@@ -225,12 +226,18 @@ export function createOperationEngine(operation = "darab") {
     return 1 + accuracy + Math.min(2, stat.currentStreak * 0.15);
   }
 
-  function selectNextFact({ mode = "student", progress = {}, selectedKeys = factKeys, difficulty = "easy", previousKey = null, rng = Math.random, now = Date.now() } = {}) {
+  function getFactsForRange(rangeLevelId) {
+    if (!rangeLevelId) return Object.freeze([]);
+    return Object.freeze(facts.filter((fact) => isFactInRange(normalizedOperation, fact, rangeLevelId)));
+  }
+
+  function selectNextFact({ mode = "student", progress = {}, selectedKeys = factKeys, difficulty = "easy", rangeLevel = null, honorSelection = false, previousKey = null, rng = Math.random, now = Date.now() } = {}) {
     const stats = normaliseProgress(progress);
-    const availableFacts = factsAtDifficulty(facts, difficulty);
-    const allowed = new Set(mode === "student"
-      ? availableFacts.map((fact) => fact.key)
-      : (Array.isArray(selectedKeys) ? selectedKeys : factKeys));
+    const availableFacts = rangeLevel ? getFactsForRange(rangeLevel) : factsAtDifficulty(facts, difficulty);
+    const useSelectedKeys = mode === "teacher" || honorSelection;
+    const allowed = new Set(useSelectedKeys
+      ? (Array.isArray(selectedKeys) ? selectedKeys : factKeys)
+      : factKeys);
     let candidates = availableFacts.filter((fact) => allowed.has(fact.key));
     if (!candidates.length) return null;
     if (candidates.length > 1 && previousKey) {
@@ -285,12 +292,21 @@ export function createOperationEngine(operation = "darab") {
       .slice(0, limit);
   }
 
-  function createSessionConfig({ mode = "student", selectedKeys = factKeys, difficulty = "easy", questionCount = 15 } = {}) {
+  function createSessionConfig({ mode = "student", selectedKeys = factKeys, difficulty = "easy", rangeLevel = null, honorSelection = false, questionCount = 15 } = {}) {
     const selected = [...new Set((selectedKeys || []).filter((key) => factKeys.includes(key)))];
-    return { mode: mode === "teacher" ? "teacher" : "student", selectedKeys: mode === "student" ? [...factKeys] : selected, difficulty: DIFFICULTIES.includes(difficulty) ? difficulty : "easy", questionCount: mode === "student" ? 15 : (QUESTION_COUNTS.includes(Number(questionCount)) ? Number(questionCount) : 15) };
+    const normalizedMode = mode === "teacher" ? "teacher" : "student";
+    const normalizedRangeLevel = rangeLevel ? getRangeLevel(normalizedOperation, rangeLevel)?.id || null : null;
+    return {
+      mode: normalizedMode,
+      selectedKeys: normalizedMode === "student" && !honorSelection ? [...factKeys] : selected,
+      difficulty: DIFFICULTIES.includes(difficulty) ? difficulty : "easy",
+      rangeLevel: normalizedRangeLevel,
+      honorSelection: Boolean(honorSelection),
+      questionCount: normalizedMode === "student" ? 15 : (QUESTION_COUNTS.includes(Number(questionCount)) ? Number(questionCount) : 15)
+    };
   }
 
-  return { operation: normalizedOperation, info: operationInfo(normalizedOperation), facts, factKeys, createEmptyProgress, normaliseProgress, factAccuracy, factCategory, selectNextFact, recordFactOutcome, factDeltasFromOutcomes, getFactsForDifficulty, getWeakFacts, createSessionConfig, DIFFICULTIES, DIFFICULTY_INFO, QUESTION_COUNTS };
+  return { operation: normalizedOperation, info: operationInfo(normalizedOperation), facts, factKeys, createEmptyProgress, normaliseProgress, factAccuracy, factCategory, selectNextFact, recordFactOutcome, factDeltasFromOutcomes, getFactsForDifficulty, getFactsForRange, getWeakFacts, createSessionConfig, DIFFICULTIES, DIFFICULTY_INFO, QUESTION_COUNTS };
 }
 
 export function multiplicationSelectionFromNumbers(numbers) {

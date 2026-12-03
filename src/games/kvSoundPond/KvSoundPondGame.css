@@ -32,11 +32,14 @@
   border: 2px solid #145e46;
   border-radius: 7px;
   padding: .35rem .55rem;
-  background: rgba(255, 253, 242, .9);
+  background: #fffdf2;
+  box-shadow: 0 3px 0 rgba(20, 94, 70, .18);
   color: #145e46;
   font-weight: 900;
   text-decoration: none;
 }
+
+.pond-back:hover { background: #fff; box-shadow: 0 4px 0 rgba(20, 94, 70, .24); transform: translateY(-1px); }
 
 .pond-setup-page > .pond-back {
   position: absolute;
@@ -148,10 +151,14 @@
   border: 3px solid #145e46;
   border-radius: 7px;
   color: #145e46;
-  background: #dff6ea;
+  background: #e4f8ed;
+  box-shadow: 0 3px 0 rgba(20, 94, 70, .12);
   font-weight: 900;
   transition: transform .16s ease, background .16s ease, border-color .16s ease, box-shadow .16s ease;
 }
+
+.pond-set-option:hover,
+.pond-round-options button:hover { background: #fff4bf; box-shadow: 0 4px 0 rgba(20, 94, 70, .18); transform: translateY(-2px); }
 
 .pond-set-option strong,
 .pond-set-option span {
